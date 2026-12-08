@@ -187,6 +187,36 @@
     let drawer = null;
     let drawerTrigger = null;
     let escapeHandler = null;
+    let operationField = null;
+    let openMenu = null;
+    let documentClickHandler = null;
+    let menuEscapeHandler = null;
+
+    function closeOpenMenu() {
+      if (!openMenu) return;
+      openMenu.menu.hidden = true;
+      openMenu.trigger.setAttribute("aria-expanded", "false");
+      openMenu = null;
+    }
+
+    function toggleMenu(trigger, menu) {
+      const wasOpen = !menu.hidden;
+      closeOpenMenu();
+      if (wasOpen) return;
+      menu.hidden = false;
+      trigger.setAttribute("aria-expanded", "true");
+      openMenu = { trigger, menu };
+    }
+
+    function handleDocumentClick(event) {
+      if (!openMenu) return;
+      if (openMenu.menu.contains(event.target) || openMenu.trigger.contains(event.target)) return;
+      closeOpenMenu();
+    }
+
+    function handleMenuEscape(event) {
+      if (event.key === "Escape") closeOpenMenu();
+    }
 
     // 所有代码块都使用文档代码块结构：顶部标签、复制按钮和逐行可滚动内容。
     function createCodeBlock(label, text) {
@@ -229,6 +259,7 @@
       container.querySelectorAll(".opblock-tag-section").forEach((section) => {
         section.hidden = !Array.from(section.querySelectorAll(".opblock")).some((block) => !block.hidden);
       });
+      operationField?.__sync?.();
     }
 
     function closeDrawer() {
@@ -461,19 +492,30 @@
 
     // Base URL 输入框记住上次配置和最近使用的地址，实际目标仍需通过白名单校验。
     function buildBaseUrl() {
-      const wrap = document.createElement("div");
-      wrap.className = "api-base-url";
-      const label = document.createElement("label");
-      label.className = "api-base-url__label";
+      const field = document.createElement("div");
+      field.className = "api-field api-base-url";
       const caption = document.createElement("span");
+      caption.className = "api-field__label";
       caption.textContent = "Base URL";
+      const row = document.createElement("div");
+      row.className = "api-base-url__row";
+      const control = document.createElement("div");
+      control.className = "api-base-url__control";
       const input = document.createElement("input");
       input.type = "url";
       input.className = "api-base-url__input";
       input.setAttribute("aria-label", "调试 Base URL");
-      input.setAttribute("list", `docskit-api-base-urls-${instanceId}`);
-      const list = document.createElement("datalist");
-      list.id = `docskit-api-base-urls-${instanceId}`;
+      const historyTrigger = document.createElement("button");
+      historyTrigger.type = "button";
+      historyTrigger.className = "api-base-url__history-trigger";
+      historyTrigger.setAttribute("aria-haspopup", "listbox");
+      historyTrigger.setAttribute("aria-expanded", "false");
+      historyTrigger.setAttribute("aria-label", "Base URL 历史");
+      historyTrigger.innerHTML = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="m7 10 5 5 5-5"/></svg>';
+      const menu = document.createElement("div");
+      menu.className = "api-menu";
+      menu.setAttribute("role", "listbox");
+      menu.hidden = true;
       const apply = document.createElement("button");
       apply.type = "button";
       apply.className = "api-base-url__apply";
@@ -488,13 +530,27 @@
       else baseState.value = "";
       input.value = baseState.value || fallbackBase;
 
-      const renderHistory = () => {
-        const values = [baseState.value, ...readBaseUrlHistory(window)].filter(Boolean);
-        list.replaceChildren();
-        for (const value of [...new Set(values)].slice(0, MAX_BASE_URL_HISTORY)) {
-          const option = document.createElement("option");
-          option.value = value;
-          list.append(option);
+      const renderHistoryMenu = () => {
+        const values = [...new Set([baseState.value, ...readBaseUrlHistory(window)].filter(Boolean))].slice(0, MAX_BASE_URL_HISTORY);
+        menu.replaceChildren();
+        if (!values.length) {
+          const empty = document.createElement("span");
+          empty.className = "api-menu__empty";
+          empty.textContent = "暂无历史地址";
+          menu.append(empty);
+          return;
+        }
+        for (const value of values) {
+          const item = document.createElement("button");
+          item.type = "button";
+          item.className = "api-menu__item";
+          item.textContent = value;
+          item.addEventListener("click", () => {
+            input.value = value;
+            applyBaseUrl();
+            closeOpenMenu();
+          });
+          menu.append(item);
         }
       };
 
@@ -505,7 +561,6 @@
         if (!raw) {
           baseState.value = "";
           persistBaseUrl(window, "");
-          renderHistory();
           return;
         }
         const normalized = normalizeBaseUrl(raw, window);
@@ -523,44 +578,80 @@
         persistBaseUrl(window, normalized);
         addBaseUrlHistory(window, normalized);
         input.value = normalized;
-        renderHistory();
+        if (!menu.hidden) renderHistoryMenu();
       };
 
       input.addEventListener("keydown", (event) => {
         if (event.key === "Enter") { event.preventDefault(); applyBaseUrl(); }
       });
+      historyTrigger.addEventListener("click", () => {
+        renderHistoryMenu();
+        toggleMenu(historyTrigger, menu);
+      });
       apply.addEventListener("click", applyBaseUrl);
-      label.append(caption, input, list);
-      wrap.append(label, apply, error);
-      renderHistory();
-      return wrap;
+      control.append(input, historyTrigger, menu);
+      row.append(control, apply);
+      field.append(caption, row, error);
+      return field;
+    }
+
+    function buildOperationField() {
+      const field = document.createElement("div");
+      field.className = "api-field api-operation-field";
+      const caption = document.createElement("span");
+      caption.className = "api-field__label";
+      caption.textContent = "选择接口";
+      const trigger = document.createElement("button");
+      trigger.type = "button";
+      trigger.className = "api-select-trigger";
+      trigger.setAttribute("aria-haspopup", "listbox");
+      trigger.setAttribute("aria-expanded", "false");
+      trigger.setAttribute("aria-label", "选择调试接口");
+      trigger.innerHTML = '<span class="api-select-trigger__text"></span><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m7 10 5 5 5-5"/></svg>';
+      const textNode = trigger.querySelector(".api-select-trigger__text");
+      const menu = document.createElement("div");
+      menu.className = "api-menu";
+      menu.setAttribute("role", "listbox");
+      menu.hidden = true;
+      const items = operations.map((operation) => {
+        const item = document.createElement("button");
+        item.type = "button";
+        item.className = "api-menu__item";
+        item.setAttribute("role", "option");
+        item.dataset.value = operation.key;
+        item.textContent = `${operation.method} ${operation.path}`;
+        item.addEventListener("click", () => {
+          applySelection(operation.key);
+          closeOpenMenu();
+        });
+        menu.append(item);
+        return item;
+      });
+      const sync = () => {
+        const operation = operations.find((item) => item.key === selected) || operations[0];
+        textNode.textContent = operation ? `${operation.method} ${operation.path}` : "选择接口";
+        for (const item of items) {
+          const active = item.dataset.value === selected;
+          item.classList.toggle("is-selected", active);
+          item.setAttribute("aria-selected", String(active));
+        }
+      };
+      trigger.addEventListener("click", () => toggleMenu(trigger, menu));
+      field.append(caption, trigger, menu);
+      field.__sync = sync;
+      sync();
+      return field;
     }
 
     function build(rows) {
       operations = rows;
       switcher = document.createElement("div");
       switcher.className = "api-operation-switcher";
-      const label = document.createElement("label");
-      label.className = "api-operation-switcher__label";
-      const caption = document.createElement("span");
-      caption.textContent = "选择接口";
-      const select = document.createElement("select");
-      select.className = "api-operation-switcher__select";
-      select.setAttribute("aria-label", "选择调试接口");
-      for (const operation of operations) {
-        const option = document.createElement("option");
-        option.value = operation.key;
-        option.textContent = `${operation.method} ${operation.path}`;
-        select.append(option);
-      }
-      select.addEventListener("change", () => applySelection(select.value));
-      label.append(caption, select);
-      switcher.append(label, buildBaseUrl());
+      operationField = buildOperationField();
+      switcher.append(operationField, buildBaseUrl());
       if (toolbarHost) toolbarHost.append(switcher);
       else container.parentNode.insertBefore(switcher, container);
-
       applySelection(operations[0]?.key || "");
-      select.value = selected;
     }
 
     function start() {
@@ -573,6 +664,10 @@
           return;
         }
         build(rows);
+        documentClickHandler = handleDocumentClick;
+        menuEscapeHandler = handleMenuEscape;
+        document.addEventListener("click", documentClickHandler);
+        document.addEventListener("keydown", menuEscapeHandler);
         // Swagger UI 会在每次执行后重建摘要、响应体与按钮，观察并补充统一入口。
         observer = new window.MutationObserver(() => {
           injectSummaryActions();
@@ -592,6 +687,11 @@
     function unmount() {
       if (timer) window.clearTimeout(timer);
       timer = null;
+      if (documentClickHandler) document.removeEventListener("click", documentClickHandler);
+      if (menuEscapeHandler) document.removeEventListener("keydown", menuEscapeHandler);
+      documentClickHandler = null;
+      menuEscapeHandler = null;
+      closeOpenMenu();
       observer?.disconnect();
       observer = null;
       closeDrawer();

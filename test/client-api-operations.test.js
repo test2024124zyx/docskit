@@ -50,13 +50,20 @@ test("接口切换器只展示当前接口，并在请求地址旁注入操作�
   const tools = createTools(window, container, toolbarHost);
   try {
     tools.start();
-    const select = toolbarHost.querySelector(".api-operation-switcher__select");
-    assert.equal(select.options.length, 2);
+    const trigger = toolbarHost.querySelector(".api-select-trigger");
+    const menu = toolbarHost.querySelector(".api-operation-field .api-menu");
+    assert.equal(menu.hidden, true);
+    trigger.click();
+    assert.equal(menu.hidden, false);
+    const items = menu.querySelectorAll(".api-menu__item");
+    assert.equal(items.length, 2);
+    assert.equal(items[0].classList.contains("is-selected"), true);
     const blocks = Array.from(container.querySelectorAll(".opblock"));
     assert.deepEqual(blocks.map((block) => block.hidden), [false, true]);
-    select.value = "POST /users";
-    select.dispatchEvent(new window.Event("change", { bubbles: true }));
+    items[1].click();
+    assert.equal(menu.hidden, true);
     assert.deepEqual(blocks.map((block) => block.hidden), [true, false]);
+    assert.match(trigger.textContent, /POST \/users/);
     const requestPre = container.querySelector(".request-url pre.microlight");
     assert.ok(requestPre.classList.contains("markdown-code__scroll"), "请求地址应使用统一代码块样式");
     const requestHeader = requestPre.previousElementSibling;
@@ -93,6 +100,13 @@ test("Base URL 输入框保存历史并拒绝白名单外地址", () => {
     assert.equal(baseUrlState.value, "https://api.test/v2");
     assert.equal(window.localStorage.getItem("docskit-api-base-url"), "https://api.test/v2");
     assert.match(window.localStorage.getItem("docskit-api-base-urls"), /https:\/\/api\.test\/v2/);
+    const historyTrigger = toolbarHost.querySelector(".api-base-url__history-trigger");
+    historyTrigger.click();
+    const historyMenu = toolbarHost.querySelector(".api-base-url .api-menu");
+    assert.equal(historyMenu.hidden, false);
+    assert.match(historyMenu.textContent, /https:\/\/api\.test\/v2/);
+    historyMenu.querySelector(".api-menu__item").click();
+    assert.equal(historyMenu.hidden, true);
     input.value = "https://evil.test";
     pressEnter();
     assert.equal(baseUrlState.value, "https://api.test/v2");
