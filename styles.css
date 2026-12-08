@@ -618,6 +618,10 @@ body[data-theme="dark"] .swatch--ink { color: #fff; }
 .api-result-card__headers { max-height: 120px; margin: 0 0 8px; padding: 8px 10px; overflow: auto; color: var(--text-muted); font-family: var(--font-code); font-size: 11px; line-height: 1.6; white-space: pre-wrap; overflow-wrap: anywhere; background: var(--surface); border-radius: var(--radius-sm); }
 .api-result-card__body { max-height: 320px; margin: 0; padding: 12px 14px; overflow: auto; color: var(--code-text); font-family: var(--font-code); font-size: 12px; line-height: 1.6; white-space: pre-wrap; overflow-wrap: anywhere; background: var(--code-bg); border: 1px solid var(--code-border); border-radius: var(--radius-sm); }
 .api-result-card__truncated { display: block; margin-top: 6px; color: var(--text-muted); font-size: 11px; }
+/* Swagger 响应体与历史详情统一使用文档代码块样式。 */
+.markdown-code__content--wrap { white-space: pre-wrap; overflow-wrap: anywhere; }
+.api-history-item__content .code-block { margin: 8px 0 0; }
+.api-reference .live-responses-table .code-block { margin: 8px 0 0; }
 /* 响应定义属于接口合同；在线调试只保留实际请求结果，避免与 Server response 重复。
    文档化响应表是 .responses-inner 的直接子级，实际响应表嵌套在内部，因此只隐藏直接子级。 */
 .api-reference .swagger-ui .responses-wrapper > .opblock-section-header { display: none !important; }

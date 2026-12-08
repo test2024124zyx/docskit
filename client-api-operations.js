@@ -259,10 +259,27 @@
         const responseHeaders = document.createElement("pre");
         responseHeaders.className = "api-result-card__headers";
         responseHeaders.textContent = `响应头\n${formatHeaders(entry.headers)}`;
-        const body = document.createElement("pre");
-        body.className = "api-result-card__body";
-        body.textContent = formatBody(entry);
-        content.append(request, requestHeaders, responseHeaders, body);
+        const formattedBody = formatBody(entry);
+        const block = document.createElement("div");
+        block.className = "code-block markdown-code";
+        const blockHeader = document.createElement("div");
+        blockHeader.className = "code-header";
+        const blockLabel = document.createElement("span");
+        blockLabel.textContent = "响应体";
+        const blockCopy = document.createElement("button");
+        blockCopy.type = "button";
+        blockCopy.className = "copy-button";
+        blockCopy.dataset.copy = formattedBody;
+        blockCopy.innerHTML = `${COPY_ICON}<span>复制</span>`;
+        blockHeader.append(blockLabel, blockCopy);
+        const pre = document.createElement("pre");
+        pre.className = "markdown-code__pre markdown-code__pre--wrap";
+        const code = document.createElement("code");
+        code.className = "markdown-code__content markdown-code__content--wrap";
+        code.textContent = formattedBody;
+        pre.append(code);
+        block.append(blockHeader, pre);
+        content.append(request, requestHeaders, responseHeaders, block);
         if (entry.truncated) {
           const note = document.createElement("span");
           note.className = "api-result-card__truncated";
@@ -365,6 +382,36 @@
       if (title) header.append(title);
       header.append(actions);
       section.insertBefore(header, section.firstChild);
+    }
+
+    // 把 Swagger 官方响应体统一成文档代码块：顶部标题与复制按钮，移除右下角浮动按钮。
+    function decorateResponseBlocks() {
+      for (const highlight of container.querySelectorAll(".highlight-code:not([data-docskit-code])")) {
+        const pre = highlight.querySelector("pre");
+        if (!pre) continue;
+        highlight.dataset.docskitCode = "true";
+        highlight.classList.add("code-block", "markdown-code");
+        const source = pre.textContent;
+        const header = document.createElement("div");
+        header.className = "code-header";
+        const label = document.createElement("span");
+        label.textContent = highlight.closest(".live-responses-table") ? "Response body" : "示例代码";
+        const copy = document.createElement("button");
+        copy.type = "button";
+        copy.className = "copy-button";
+        copy.dataset.copy = source;
+        copy.innerHTML = `${COPY_ICON}<span>复制</span>`;
+        header.append(label, copy);
+        const wrappedPre = document.createElement("pre");
+        wrappedPre.className = "markdown-code__pre markdown-code__pre--wrap";
+        const code = document.createElement("code");
+        code.className = "markdown-code__content markdown-code__content--wrap";
+        code.innerHTML = pre.innerHTML;
+        wrappedPre.append(code);
+        pre.replaceWith(wrappedPre);
+        highlight.querySelectorAll(".copy-to-clipboard, .download-contents").forEach((node) => node.remove());
+        highlight.prepend(header);
+      }
     }
 
     // Base URL 输入框记住上次配置和最近使用的地址，实际目标仍需通过白名单校验。
@@ -481,10 +528,11 @@
           return;
         }
         build(rows);
-        // Swagger UI 会在每次执行后重建 Request URL 区块，观察并补充操作入口。
-        observer = new window.MutationObserver(() => injectRequestUrlActions());
+        // Swagger UI 会在每次执行后重建 Request URL 与响应体，观察并补充统一入口。
+        observer = new window.MutationObserver(() => { injectRequestUrlActions(); decorateResponseBlocks(); });
         observer.observe(container, { childList: true, subtree: true });
         injectRequestUrlActions();
+        decorateResponseBlocks();
       };
       wait();
     }

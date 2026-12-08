@@ -170,3 +170,34 @@ test("localStorage 不可用时历史读写自动降级", () => {
     window.close();
   }
 });
+
+test("Swagger 响应体统一为顶部复制的代码块并移除浮动按钮", () => {
+  const { window, container, toolbarHost } = createHarness();
+  const table = window.document.createElement("table");
+  table.className = "live-responses-table";
+  const row = window.document.createElement("tr");
+  const cell = window.document.createElement("td");
+  const highlight = window.document.createElement("div");
+  highlight.className = "highlight-code";
+  highlight.innerHTML = '<div class="copy-to-clipboard"><button type="button"></button></div><button type="button" class="download-contents">Download</button><pre class="microlight">{"ok":true}</pre>';
+  cell.append(highlight);
+  row.append(cell);
+  table.append(row);
+  container.append(table);
+  const tools = createTools(window, container, toolbarHost);
+  try {
+    tools.start();
+    assert.ok(highlight.classList.contains("code-block"));
+    assert.ok(highlight.classList.contains("markdown-code"));
+    const copy = highlight.querySelector(".code-header .copy-button");
+    assert.ok(copy, "响应体应使用顶部复制按钮");
+    assert.equal(copy.dataset.copy, '{"ok":true}');
+    assert.match(highlight.querySelector(".code-header").textContent, /Response body/);
+    assert.equal(highlight.querySelector(".copy-to-clipboard"), null);
+    assert.equal(highlight.querySelector(".download-contents"), null);
+    assert.match(highlight.querySelector(".markdown-code__content").textContent, /\{"ok":true\}/);
+  } finally {
+    tools.unmount();
+    window.close();
+  }
+});
