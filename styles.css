@@ -461,7 +461,7 @@ body[data-theme="dark"] .swatch--ink { color: #fff; }
 .markdown-body .code-block + p { margin-top: 25px; }
 .markdown-body pre { text-align: left; }
 /* 代码行通过 CSS counter 生成行号，无需服务端逐个输出 DOM 元素。 */
-.markdown-code__pre { display: flex; align-items: stretch; width: 100%; max-width: 100%; min-width: 0; padding: 0; overflow: auto; }
+.markdown-code__pre { display: flex; align-items: stretch; width: 100%; max-width: 100%; min-width: 0; padding: 0; overflow-x: auto; overflow-y: hidden; }
 .markdown-code__pre--line-numbers { counter-reset: markdown-line; }
 
 .markdown-code__line { display: block; min-width: max-content; line-height: 1.6; }
@@ -569,10 +569,26 @@ body[data-theme="dark"] .swatch--ink { color: #fff; }
 .api-reference .docskit-api-language-tabs .btn:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
 /* API 请求示例直接复用正文代码块，只调整容器间距。 */
 .api-reference .request-snippets .markdown-code { margin: 12px 0 0; }
+/* 一个文档包含多个接口时，只展示当前选中的接口。 */
+.api-operation-switcher { display: flex; align-items: center; gap: 12px; margin: 0 0 16px; }
+.api-operation-switcher__label { display: flex; align-items: center; gap: 10px; color: var(--text-muted); font-size: 12px; }
+.api-operation-switcher__select { min-height: 36px; padding: 6px 10px; color: var(--text-soft); font: inherit; font-size: 13px; background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius-sm); }
+.api-operation-switcher__select:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+/* 上次调试结果：保存最近一次实际响应，刷新页面后仍可查看。 */
+.api-result-card { margin-top: 16px; padding: 14px 16px; background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius-sm); }
+.api-result-card[hidden] { display: none; }
+.api-result-card__header { display: flex; align-items: center; flex-wrap: wrap; justify-content: space-between; gap: 8px; margin-bottom: 8px; }
+.api-result-card__header strong { font-size: 13px; }
+.api-result-card__meta { color: var(--text-muted); font-family: var(--font-code); font-size: 12px; }
+.api-result-card__clear { padding: 4px 8px; color: var(--text-muted); font-size: 12px; background: transparent; border: 1px solid var(--border); border-radius: var(--radius-sm); cursor: pointer; }
+.api-result-card__clear:hover { color: var(--coral); border-color: var(--coral); }
+.api-result-card__headers { margin-bottom: 8px; color: var(--text-muted); font-family: var(--font-code); font-size: 11px; line-height: 1.6; overflow-wrap: anywhere; }
+.api-result-card__body { max-height: 320px; margin: 0; padding: 12px 14px; overflow: auto; color: var(--code-text); font-family: var(--font-code); font-size: 12px; line-height: 1.6; white-space: pre-wrap; overflow-wrap: anywhere; background: var(--code-bg); border: 1px solid var(--code-border); border-radius: var(--radius-sm); }
+.api-result-card__truncated { display: block; margin-top: 6px; color: var(--text-muted); font-size: 11px; }
 /* 响应定义属于接口合同；在线调试只保留实际请求结果，避免与 Server response 重复。
    文档化响应表是 .responses-inner 的直接子级，实际响应表嵌套在内部，因此只隐藏直接子级。 */
-.api-reference .swagger-ui .responses-wrapper > .opblock-section-header { display: none; }
-.api-reference .swagger-ui .responses-inner > .responses-table { display: none; }
+.api-reference .swagger-ui .responses-wrapper > .opblock-section-header { display: none !important; }
+.api-reference .swagger-ui .responses-inner > .responses-table { display: none !important; }
 /* 接口默认全部展开；禁用分组和接口的折叠交互，复制路径按钮保持可用。 */
 .api-reference .swagger-ui .opblock-tag { cursor: default; pointer-events: none; }
 .api-reference .swagger-ui .opblock-tag .expand-operation { display: none; }
@@ -614,6 +630,11 @@ body[data-theme="dark"] .swatch--ink { color: #fff; }
   .api-reference .swagger-ui table :is(td, th) { padding-right: 6px; }
   .api-reference .swagger-ui .microlight { padding: 12px !important; }
   .api-reference .swagger-ui .opblock .docskit-api-language-tabs .btn { min-height: 40px; padding: 8px 10px; font-size: 12px; }
+  .api-operation-switcher { flex-direction: column; align-items: stretch; gap: 8px; }
+  .api-operation-switcher__label { flex-direction: column; align-items: stretch; gap: 6px; }
+  .api-operation-switcher__select { width: 100%; }
+  .api-result-card { padding: 12px; }
+  .api-result-card__body { max-height: 240px; }
 }
 
 @media (max-width: 380px) {

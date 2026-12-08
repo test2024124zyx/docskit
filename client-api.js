@@ -1,10 +1,15 @@
 /* 在线调试只在读者主动发送请求时连接目标 API。 */
 (function (root, factory) {
   const commonjs = typeof module === "object" && module.exports;
-  const api = factory(commonjs ? require("./client-api-renderer") : root.DocsKitApiRenderer, commonjs ? require("./client-api-snippets") : root.DocsKitApiSnippets, commonjs ? require("./client-api-view") : root.DocsKitApiView);
+  const api = factory(
+    commonjs ? require("./client-api-renderer") : root.DocsKitApiRenderer,
+    commonjs ? require("./client-api-snippets") : root.DocsKitApiSnippets,
+    commonjs ? require("./client-api-view") : root.DocsKitApiView,
+    commonjs ? require("./client-api-operations") : root.DocsKitApiOperations
+  );
   if (typeof module === "object" && module.exports) module.exports = api;
   else root.DocsKitApi = api;
-})(typeof window === "undefined" ? globalThis : window, function (renderer, snippets, view) {
+})(typeof window === "undefined" ? globalThis : window, function (renderer, snippets, view, operations) {
   "use strict";
   const REQUEST_TIMEOUT_MS = 30000;
   const LIBRARY_TIMEOUT_MS = 30000;
@@ -134,6 +139,29 @@
         };
         // 同源请求继续直连；代理启用时跨域请求交给文档站转发，目标 API 无需配置 CORS。
         const useProxy = options.proxy?.enabled === true && url.origin !== window.location.origin;
+        const startedAt = window.performance?.now?.() || Date.now();
+        const targetMethod = String(init.method || (requestLike ? input.method : "GET") || "GET").toUpperCase();
+        const recordResult = (wrapped, headersValue) => {
+          if (!options.recordResponse) return;
+          try {
+            const requestEntries = [];
+            const requestHeaderSource = init.headers || (requestLike ? input.headers : undefined);
+            if (requestHeaderSource) {
+              new (window.Headers || globalThis.Headers)(requestHeaderSource).forEach((value, name) => requestEntries.push([name, value]));
+            }
+            options.recordResponse({
+              documentPath: options.documentPath,
+              method: targetMethod,
+              url: url.href,
+              status: wrapped.status,
+              statusText: wrapped.statusText,
+              headers: headersValue,
+              requestHeaders: requestEntries,
+              response: wrapped,
+              durationMs: (window.performance?.now?.() || Date.now()) - startedAt
+            });
+          } catch { /* 记录失败不影响调试结果展示 */ }
+        };
         try {
           let fetchInput = input;
           let fetchInit = { ...init, signal: controller.signal, credentials: "omit", redirect: "error" };
@@ -161,9 +189,13 @@
           }
           const ResponseClass = window.Response || globalThis.Response;
           if (!response.body?.getReader) {
-            if (!useProxy) return response;
+            if (!useProxy) {
+              recordResult(response, response.headers);
+              return response;
+            }
             const wrapped = new ResponseClass(null, { status: response.status, statusText: response.statusText, headers: responseHeaders });
             Object.defineProperty(wrapped, "url", { value: responseUrl });
+            recordResult(wrapped, responseHeaders);
             return wrapped;
           }
           // fetch 只等到响应头；必须持续管理响应体，才能取消慢下载及流式响应。
@@ -199,6 +231,7 @@
           if (controller.signal.aborted) abortBody();
           const wrapped = new ResponseClass(body, { status: response.status, statusText: response.statusText, headers: responseHeaders });
           for (const key of ["url", "redirected", "type"]) Object.defineProperty(wrapped, key, { value: key === "url" ? responseUrl : response[key] });
+          recordResult(wrapped, responseHeaders);
           return wrapped;
         } catch (error) {
           throw requestError(error);
@@ -256,6 +289,7 @@
     for (const controller of previous.controllers) controller.abort();
     try { previous.renderer?.unmount(); }
     finally {
+      previous.tools?.unmount();
       previous.container.replaceChildren();
       previous.container.ownerDocument.documentElement.classList.toggle("dark-mode", previous.originalDarkMode);
     }
@@ -264,7 +298,8 @@
   async function mount(container, reference, options = {}) {
     unmount();
     const window = container.ownerDocument.defaultView;
-    const context = { container, theme: options.theme, controllers: new Set(), renderer: null, originalDarkMode: window.document.documentElement.classList.contains("dark-mode") };
+    const tools = operations?.create ? operations.create({ window, container, documentPath: options.documentPath || "" }) : null;
+    const context = { container, theme: options.theme, controllers: new Set(), renderer: null, tools, originalDarkMode: window.document.documentElement.classList.contains("dark-mode") };
     active = context;
     container.setAttribute("aria-busy", "true");
     container.textContent = "正在加载 API 文档与在线调试…";
@@ -273,14 +308,22 @@
       // 用户已经导航离开时，不让迟到的脚本重新挂载旧文档。
       if (active !== context) return;
       container.replaceChildren();
-      context.configuration = createConfiguration(reference, { ...options, window, controllers: context.controllers, isActive: () => active === context });
+      context.configuration = createConfiguration(reference, {
+        ...options,
+        window,
+        controllers: context.controllers,
+        isActive: () => active === context,
+        recordResponse: tools ? (payload) => tools.recordResponse(payload) : undefined
+      });
       context.renderer = renderer.create({ window, base: options.base || "" });
       context.instance = SwaggerUI({ ...context.configuration, domNode: container, plugins: [...context.configuration.plugins, context.renderer.plugin] });
       await context.renderer.mount();
       if (active !== context) return;
+      tools?.start();
       syncThemeClasses(context);
     } catch (error) {
       if (active !== context) return;
+      tools?.unmount();
       context.renderer?.unmount();
       container.replaceChildren();
       const message = window.document.createElement("p");

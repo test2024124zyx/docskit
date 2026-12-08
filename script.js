@@ -737,7 +737,7 @@
 
   function mountApiReference(container, reference) {
     Promise.resolve().then(() => {
-      if (container.isConnected) return window.DocsKitApi.mount(container, reference, { base: staticBuildData()?.base || "/", theme: body.dataset.theme, proxy: state.config.api?.proxy || null });
+      if (container.isConnected) return window.DocsKitApi.mount(container, reference, { base: staticBuildData()?.base || "/", theme: body.dataset.theme, proxy: state.config.api?.proxy || null, documentPath: state.currentPath });
     }).catch(() => {
       if (!container.isConnected) return;
       container.innerHTML = '<p role="status">API 参考暂时无法加载，正文仍可正常阅读。</p><button class="button button--secondary" type="button">重新加载</button>';

@@ -228,3 +228,28 @@ test("代理转发 FormData 时保留浏览器编码后的 boundary", async (t) 
   assert.match(targetHeaders["content-type"], /^multipart\/form-data; boundary=/);
   assert.ok(captured.body instanceof ArrayBuffer || ArrayBuffer.isView(captured.body));
 });
+
+test("收到响应后把结果交给记录回调", async (t) => {
+  const { window } = fixture(t);
+  const recorded = [];
+  window.fetch = async () => ({
+    status: 200,
+    statusText: "OK",
+    headers: new globalThis.Headers({ "Content-Type": "application/json" }),
+    body: null,
+    url: "https://api.docs.test/users",
+    redirected: false,
+    type: "basic"
+  });
+  const config = api.createConfiguration(reference, {
+    window,
+    recordResponse: (payload) => recorded.push(payload),
+    documentPath: "guide/api.md"
+  });
+  await config.customFetch("https://api.docs.test/users", { method: "GET", headers: { Authorization: "Bearer token" } });
+  assert.equal(recorded.length, 1);
+  assert.equal(recorded[0].documentPath, "guide/api.md");
+  assert.equal(recorded[0].method, "GET");
+  assert.equal(recorded[0].status, 200);
+  assert.deepEqual(recorded[0].requestHeaders, [["authorization", "Bearer token"]]);
+});
