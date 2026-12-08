@@ -51,8 +51,9 @@ test("接口切换器只展示当前接口，并在请求地址旁注入操作�
     select.dispatchEvent(new window.Event("change", { bubbles: true }));
     assert.deepEqual(blocks.map((block) => block.hidden), [true, false]);
     const actions = container.querySelector(".api-request-url-actions");
-    assert.ok(actions, "请求地址右侧应注入操作图标");
-    assert.equal(actions.querySelectorAll(".api-request-url-action").length, 2);
+    assert.ok(actions, "请求地址右侧应注入复制入口");
+    assert.equal(actions.querySelectorAll(".api-request-url-action").length, 1);
+    assert.equal(container.querySelectorAll(".api-history-summary-action").length, 2, "每个接口标题行应有历史入口");
   } finally {
     tools.unmount();
     window.close();
@@ -134,8 +135,9 @@ test("历史抽屉支持 URL 模糊搜索、清空与关闭", () => {
     operations.addHistory(window, { method: "GET", url: "https://api.test/users?q=1", path: "/users?q=1", status: 200, savedAt: Date.now(), requestHeaders: [], headers: [], body: "{}" });
     operations.addHistory(window, { method: "POST", url: "https://api.test/orders", path: "/orders", status: 201, savedAt: Date.now(), requestHeaders: [], headers: [], body: "" });
     tools.start();
-    const actions = container.querySelectorAll(".api-request-url-action");
-    actions[1].click();
+    const historyTrigger = container.querySelector(".api-history-summary-action");
+    assert.ok(historyTrigger, "接口标题行应有历史入口");
+    historyTrigger.click();
     const drawer = window.document.querySelector(".api-history-drawer");
     assert.equal(drawer.hidden, false);
     assert.equal(drawer.querySelectorAll(".api-history-item").length, 2);

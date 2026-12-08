@@ -586,7 +586,11 @@ body[data-theme="dark"] .swatch--ink { color: #fff; }
 /* 调试面板内部工具栏；Swagger UI 渲染在独立宿主中。 */
 .api-toolbar-host { margin-bottom: 16px; }
 .api-swagger-host { min-width: 0; }
-/* Request URL 右侧的复制地址与调试历史入口。 */
+/* 接口标题行右侧的历史入口，与复制路径按钮并排。 */
+.api-history-summary-action { display: inline-flex; align-items: center; justify-content: center; width: 26px; height: 26px; padding: 0; color: var(--text-muted); background: transparent; border: 1px solid transparent; border-radius: var(--radius-sm); cursor: pointer; transition: color var(--motion-fast), background var(--motion-fast), border-color var(--motion-fast); }
+.api-history-summary-action:hover { color: var(--accent-dark); background: var(--accent-pale); border-color: var(--border); }
+.api-history-summary-action svg { width: 15px; height: 15px; }
+/* Request URL 右侧的复制地址入口。 */
 .api-request-url-header { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
 .api-request-url-header h4 { margin: 0; }
 .api-request-url-actions { display: flex; align-items: center; gap: 4px; }

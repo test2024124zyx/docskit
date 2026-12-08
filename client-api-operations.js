@@ -349,7 +349,27 @@
       document.addEventListener("keydown", escapeHandler);
     }
 
-    // Request URL 右侧提供复制地址和调试历史入口。
+    // 每个接口标题行右侧提供历史入口，与 Swagger 的复制路径按钮并排。
+    function injectSummaryActions() {
+      for (const summary of container.querySelectorAll(".opblock-summary:not([data-docskit-history])")) {
+        summary.dataset.docskitHistory = "true";
+        const history = document.createElement("button");
+        history.type = "button";
+        history.className = "api-history-summary-action";
+        history.title = "调试历史";
+        history.setAttribute("aria-label", "打开调试历史");
+        history.innerHTML = HISTORY_ICON;
+        history.addEventListener("click", (event) => {
+          event.stopPropagation();
+          openDrawer(history);
+        });
+        const copy = summary.querySelector(".view-line-link.copy-to-clipboard");
+        if (copy) copy.after(history);
+        else summary.append(history);
+      }
+    }
+
+    // Request URL 右侧提供复制完整地址入口。
     function injectRequestUrlActions() {
       const section = container.querySelector(".request-url");
       if (!section || section.querySelector(".api-request-url-actions")) return;
@@ -371,14 +391,7 @@
           window.setTimeout(() => copy.classList.remove("is-copied"), 1200);
         } catch { /* 剪贴板不可用时保持静默 */ }
       });
-      const history = document.createElement("button");
-      history.type = "button";
-      history.className = "api-request-url-action";
-      history.title = "调试历史";
-      history.setAttribute("aria-label", "打开调试历史");
-      history.innerHTML = HISTORY_ICON;
-      history.addEventListener("click", () => openDrawer(history));
-      actions.append(copy, history);
+      actions.append(copy);
       if (title) header.append(title);
       header.append(actions);
       section.insertBefore(header, section.firstChild);
@@ -528,9 +541,10 @@
           return;
         }
         build(rows);
-        // Swagger UI 会在每次执行后重建 Request URL 与响应体，观察并补充统一入口。
-        observer = new window.MutationObserver(() => { injectRequestUrlActions(); decorateResponseBlocks(); });
+        // Swagger UI 会在每次执行后重建摘要与响应体，观察并补充统一入口。
+        observer = new window.MutationObserver(() => { injectSummaryActions(); injectRequestUrlActions(); decorateResponseBlocks(); });
         observer.observe(container, { childList: true, subtree: true });
+        injectSummaryActions();
         injectRequestUrlActions();
         decorateResponseBlocks();
       };
