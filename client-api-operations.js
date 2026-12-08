@@ -273,9 +273,9 @@
         blockCopy.innerHTML = `${COPY_ICON}<span>复制</span>`;
         blockHeader.append(blockLabel, blockCopy);
         const pre = document.createElement("pre");
-        pre.className = "markdown-code__pre markdown-code__pre--wrap";
+        pre.className = "markdown-code__pre";
         const code = document.createElement("code");
-        code.className = "markdown-code__content markdown-code__content--wrap";
+        code.className = "markdown-code__content";
         code.textContent = formattedBody;
         pre.append(code);
         block.append(blockHeader, pre);
@@ -416,9 +416,9 @@
         copy.innerHTML = `${COPY_ICON}<span>复制</span>`;
         header.append(label, copy);
         const wrappedPre = document.createElement("pre");
-        wrappedPre.className = "markdown-code__pre markdown-code__pre--wrap";
+        wrappedPre.className = "markdown-code__pre";
         const code = document.createElement("code");
-        code.className = "markdown-code__content markdown-code__content--wrap";
+        code.className = "markdown-code__content";
         code.innerHTML = pre.innerHTML;
         wrappedPre.append(code);
         pre.replaceWith(wrappedPre);

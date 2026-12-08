@@ -626,6 +626,11 @@ body[data-theme="dark"] .swatch--ink { color: #fff; }
 .markdown-code__content--wrap { white-space: pre-wrap; overflow-wrap: anywhere; }
 .api-history-item__content .code-block { margin: 8px 0 0; }
 .api-reference .live-responses-table .code-block { margin: 8px 0 0; }
+/* 响应表固定列宽，长代码只在代码块内部横向滚动，不撑宽面板或遮挡复制按钮。 */
+.api-reference .responses-table { table-layout: fixed; width: 100%; }
+.api-reference .responses-table .response-col_status { width: 84px; }
+.api-reference .highlight-code.markdown-code { width: 100%; max-width: 100%; min-width: 0; }
+.code-header .copy-button { flex: 0 0 auto; }
 /* 响应定义属于接口合同；在线调试只保留实际请求结果，避免与 Server response 重复。
    文档化响应表是 .responses-inner 的直接子级，实际响应表嵌套在内部，因此只隐藏直接子级。 */
 .api-reference .swagger-ui .responses-wrapper > .opblock-section-header { display: none !important; }
