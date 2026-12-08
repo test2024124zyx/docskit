@@ -81,7 +81,10 @@
       persistAuthorization: false,
       withCredentials: false,
       displayRequestDuration: true,
-      docExpansion: "list",
+      // 接口默认全部展开，页面不再需要两次点击才能进入调试。
+      docExpansion: "full",
+      // 底部 Schemas 目录不再展示，接口参数和响应内的模型定义仍然保留。
+      defaultModelsExpandDepth: -1,
       requestSnippetsEnabled: true,
       requestSnippets: {
         generators: {

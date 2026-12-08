@@ -36,6 +36,8 @@ test("内存合同保持原文，认证回调与静态部署基址一致", (t) =
   assert.equal(config.oauth2RedirectUrl, "https://docs.test/manual/vendor/oauth2-redirect.html");
   for (const key of ["persistAuthorization", "queryConfigEnabled", "deepLinking", "withCredentials"]) assert.equal(config[key], false);
   assert.equal(config.validatorUrl, null);
+  assert.equal(config.defaultModelsExpandDepth, -1);
+  assert.equal(config.docExpansion, "full");
 });
 
 test("主动请求保留认证头，拒绝隐式Cookie、重定向和非法来源", async (t) => {

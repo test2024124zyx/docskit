@@ -103,3 +103,17 @@ test("未提供可用代码语言时不生成失效页签", async (t) => {
   assert.equal(container.querySelector('[role="tablist"][aria-label="请求示例语言"]'), null);
   assert.deepEqual(errors, []);
 });
+
+test("底部模型目录不再渲染，接口内部模型引用仍保留", async (t) => {
+  const { window, container } = createSwaggerWindow(t);
+  const spec = {
+    openapi: "3.0.3",
+    info: { title: "模型示例", version: "1" },
+    paths: { "/items": { get: { responses: { "200": { description: "成功", content: { "application/json": { schema: { $ref: "#/components/schemas/Item" } } } } } } } },
+    components: { schemas: { Item: { type: "object", properties: { id: { type: "string" } } } } }
+  };
+  const config = api.createConfiguration({ spec }, { window });
+  window.SwaggerUIBundle({ ...config, domNode: container, docExpansion: "full", syntaxHighlight: { activated: false }, plugins: [...config.plugins, view.plugin] });
+  await waitFor(() => container.querySelector(".opblock"), "接口未渲染");
+  assert.equal(container.querySelector(".models"), null);
+});
