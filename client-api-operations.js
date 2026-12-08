@@ -276,7 +276,10 @@
         pre.className = "markdown-code__pre";
         const code = document.createElement("code");
         code.className = "markdown-code__content";
-        code.textContent = formattedBody;
+        // 与响应体一致：按行包装，长行在代码块内部横向滚动。
+        const core = window.DocsKitCodeBlockCore;
+        if (core && typeof core.wrapHighlightedCode === "function") code.innerHTML = core.wrapHighlightedCode(core.escapeHtml(formattedBody));
+        else code.textContent = formattedBody;
         pre.append(code);
         block.append(blockHeader, pre);
         content.append(request, requestHeaders, responseHeaders, block);
@@ -419,7 +422,9 @@
         wrappedPre.className = "markdown-code__pre";
         const code = document.createElement("code");
         code.className = "markdown-code__content";
-        code.innerHTML = pre.innerHTML;
+        // 复用文档代码块的分行实现，长行撑开内部滚动宽度并显示底部滚动条。
+        const core = window.DocsKitCodeBlockCore;
+        code.innerHTML = core && typeof core.wrapHighlightedCode === "function" ? core.wrapHighlightedCode(pre.innerHTML) : pre.innerHTML;
         wrappedPre.append(code);
         pre.replaceWith(wrappedPre);
         highlight.querySelectorAll(".copy-to-clipboard, .download-contents").forEach((node) => node.remove());

@@ -4,6 +4,7 @@ const assert = require("node:assert/strict");
 const test = require("node:test");
 const { JSDOM } = require("jsdom");
 const operations = require("../client-api-operations");
+const codeBlock = require("../code-block-core");
 
 function createHarness() {
   const dom = new JSDOM(`<main><section class="api-reference" id="api">
@@ -17,6 +18,8 @@ function createHarness() {
       <div class="request-url"><h4>Request URL</h4><pre>https://docs.test/users</pre></div>
     </div>
   </section></main>`, { url: "https://docs.test/", pretendToBeVisual: true });
+  // 浏览器中由 code-block-core.js 提供，测试显式注入同一实现。
+  dom.window.DocsKitCodeBlockCore = codeBlock;
   return {
     window: dom.window,
     container: dom.window.document.querySelector(".api-swagger-host"),
@@ -141,6 +144,7 @@ test("历史抽屉支持 URL 模糊搜索、清空与关闭", () => {
     const drawer = window.document.querySelector(".api-history-drawer");
     assert.equal(drawer.hidden, false);
     assert.equal(drawer.querySelectorAll(".api-history-item").length, 2);
+    assert.ok(drawer.querySelector(".markdown-code__line"), "历史响应体也应包装为可滚动代码行");
     const search = drawer.querySelector(".api-history-drawer__search");
     search.value = "orders";
     search.dispatchEvent(new window.Event("input", { bubbles: true }));
@@ -197,6 +201,7 @@ test("Swagger 响应体统一为顶部复制的代码块并移除浮动按钮", 
     assert.match(highlight.querySelector(".code-header").textContent, /Response body/);
     assert.equal(highlight.querySelector(".copy-to-clipboard"), null);
     assert.equal(highlight.querySelector(".download-contents"), null);
+    assert.ok(highlight.querySelectorAll(".markdown-code__line").length > 0, "长行应包装为可滚动的代码行");
     assert.match(highlight.querySelector(".markdown-code__content").textContent, /\{"ok":true\}/);
   } finally {
     tools.unmount();
