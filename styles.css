@@ -590,13 +590,10 @@ body[data-theme="dark"] .swatch--ink { color: #fff; }
 .api-history-summary-action { display: inline-flex; align-items: center; justify-content: center; width: 26px; height: 26px; padding: 0; color: var(--text-muted); background: transparent; border: 1px solid transparent; border-radius: var(--radius-sm); cursor: pointer; transition: color var(--motion-fast), background var(--motion-fast), border-color var(--motion-fast); }
 .api-history-summary-action:hover { color: var(--accent-dark); background: var(--accent-pale); border-color: var(--border); }
 .api-history-summary-action svg { width: 15px; height: 15px; }
-/* Request URL 右侧的复制地址入口。 */
-.api-request-url-header { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
-.api-request-url-header h4 { margin: 0; }
-.api-request-url-actions { display: flex; align-items: center; gap: 4px; }
-.api-request-url-action { display: inline-flex; align-items: center; justify-content: center; width: 32px; height: 32px; padding: 0; color: var(--text-muted); background: transparent; border: 1px solid transparent; border-radius: var(--radius-sm); cursor: pointer; transition: color var(--motion-fast), background var(--motion-fast), border-color var(--motion-fast); }
-.api-request-url-action:hover, .api-request-url-action.is-copied { color: var(--accent-dark); background: var(--accent-pale); border-color: var(--border); }
-.api-request-url-action svg { width: 15px; height: 15px; }
+/* Try it out / Cancel 使用图标按钮，保留原有尺寸与状态。 */
+.api-try-out-button { display: inline-flex; align-items: center; justify-content: center; min-width: 42px; padding: 0 10px; }
+.api-try-out-button svg { width: 16px; height: 16px; fill: currentColor; stroke: none; }
+.api-try-out-button.cancel svg { fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; }
 /* 调试历史抽屉：从右侧滑出，支持按 URL 模糊搜索。 */
 .api-history-overlay { position: fixed; z-index: 1200; inset: 0; background: rgba(16, 23, 34, .32); }
 .api-history-drawer { position: fixed; z-index: 1201; top: 0; right: 0; bottom: 0; display: flex; flex-direction: column; width: min(440px, 100vw); padding: 18px; background: var(--surface); border-left: 1px solid var(--border); box-shadow: var(--shadow); }
@@ -619,11 +616,8 @@ body[data-theme="dark"] .swatch--ink { color: #fff; }
 .api-history-item__time { color: var(--text-muted); font-size: 11px; }
 .api-history-item__content { min-width: 0; padding: 0 12px 12px; }
 .api-result-card__request { margin-bottom: 8px; color: var(--text-soft); font-family: var(--font-code); font-size: 12px; overflow-wrap: anywhere; }
-.api-result-card__headers { max-height: 120px; margin: 0 0 8px; padding: 8px 10px; overflow: auto; color: var(--text-muted); font-family: var(--font-code); font-size: 11px; line-height: 1.6; white-space: pre-wrap; overflow-wrap: anywhere; background: var(--surface); border-radius: var(--radius-sm); }
-.api-result-card__body { max-height: 320px; margin: 0; padding: 12px 14px; overflow: auto; color: var(--code-text); font-family: var(--font-code); font-size: 12px; line-height: 1.6; white-space: pre-wrap; overflow-wrap: anywhere; background: var(--code-bg); border: 1px solid var(--code-border); border-radius: var(--radius-sm); }
 .api-result-card__truncated { display: block; margin-top: 6px; color: var(--text-muted); font-size: 11px; }
 /* Swagger 响应体与历史详情统一使用文档代码块样式。 */
-.markdown-code__content--wrap { white-space: pre-wrap; overflow-wrap: anywhere; }
 .api-history-item__content .code-block { width: 100%; max-width: 100%; min-width: 0; margin: 8px 0 0; }
 .api-reference .live-responses-table .code-block { margin: 8px 0 0; }
 /* 响应表固定列宽，长代码只在代码块内部横向滚动，不撑宽面板或遮挡复制按钮。 */
@@ -683,7 +677,6 @@ body[data-theme="dark"] .swatch--ink { color: #fff; }
   .api-base-url__label { flex-direction: column; align-items: stretch; width: 100%; }
   .api-base-url__input { width: 100%; min-width: 0; }
   .api-history-drawer { width: 100vw; padding: 14px; }
-  .api-result-card__body { max-height: 240px; }
 }
 
 @media (max-width: 380px) {

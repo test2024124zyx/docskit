@@ -14,8 +14,8 @@ async function mountSnippets(t, snippetOptions = {}) {
   const spec = { openapi: "3.1.0", info: { title: "代码示例", version: "1" }, servers: [{ url: "/" }], paths: { "/items": { get: { responses: { "200": { description: "成功" } } } } } };
   const config = api.createConfiguration({ spec }, { window });
   window.SwaggerUIBundle({ ...config, domNode: container, docExpansion: "full", syntaxHighlight: { activated: false }, requestSnippets: { ...config.requestSnippets, ...snippetOptions }, plugins: [...config.plugins, view.plugin] });
-  await waitFor(() => button(container, "Try it out"), "调试入口未加载");
-  button(container, "Try it out").click();
+  await waitFor(() => container.querySelector(".try-out__btn"), "调试入口未加载");
+  container.querySelector(".try-out__btn").click();
   await waitFor(() => button(container, "Execute"), "发送操作未启用");
   button(container, "Execute").click();
   await waitFor(() => container.textContent.includes("完成"), "请求未完成");

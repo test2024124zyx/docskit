@@ -188,6 +188,32 @@
     let drawerTrigger = null;
     let escapeHandler = null;
 
+    // 所有代码块都使用文档代码块结构：顶部标签、复制按钮和逐行可滚动内容。
+    function createCodeBlock(label, text) {
+      const block = document.createElement("div");
+      block.className = "code-block markdown-code";
+      const header = document.createElement("div");
+      header.className = "code-header";
+      const title = document.createElement("span");
+      title.textContent = label;
+      const copy = document.createElement("button");
+      copy.type = "button";
+      copy.className = "copy-button";
+      copy.dataset.copy = text;
+      copy.innerHTML = `${COPY_ICON}<span>复制</span>`;
+      header.append(title, copy);
+      const pre = document.createElement("pre");
+      pre.className = "markdown-code__pre";
+      const code = document.createElement("code");
+      code.className = "markdown-code__content";
+      const core = window.DocsKitCodeBlockCore;
+      if (core && typeof core.wrapHighlightedCode === "function") code.innerHTML = core.wrapHighlightedCode(core.escapeHtml(text));
+      else code.textContent = text;
+      pre.append(code);
+      block.append(header, pre);
+      return block;
+    }
+
     function operationRows() {
       return Array.from(container.querySelectorAll(".opblock")).map((block) => {
         const method = (block.querySelector(".opblock-summary-method")?.textContent || "").trim().toUpperCase();
@@ -253,36 +279,12 @@
         const request = document.createElement("div");
         request.className = "api-result-card__request";
         request.textContent = `请求：${entry.method} ${entry.url}`;
-        const requestHeaders = document.createElement("pre");
-        requestHeaders.className = "api-result-card__headers";
-        requestHeaders.textContent = `请求头\n${formatHeaders(entry.requestHeaders)}`;
-        const responseHeaders = document.createElement("pre");
-        responseHeaders.className = "api-result-card__headers";
-        responseHeaders.textContent = `响应头\n${formatHeaders(entry.headers)}`;
-        const formattedBody = formatBody(entry);
-        const block = document.createElement("div");
-        block.className = "code-block markdown-code";
-        const blockHeader = document.createElement("div");
-        blockHeader.className = "code-header";
-        const blockLabel = document.createElement("span");
-        blockLabel.textContent = "响应体";
-        const blockCopy = document.createElement("button");
-        blockCopy.type = "button";
-        blockCopy.className = "copy-button";
-        blockCopy.dataset.copy = formattedBody;
-        blockCopy.innerHTML = `${COPY_ICON}<span>复制</span>`;
-        blockHeader.append(blockLabel, blockCopy);
-        const pre = document.createElement("pre");
-        pre.className = "markdown-code__pre";
-        const code = document.createElement("code");
-        code.className = "markdown-code__content";
-        // 与响应体一致：按行包装，长行在代码块内部横向滚动。
-        const core = window.DocsKitCodeBlockCore;
-        if (core && typeof core.wrapHighlightedCode === "function") code.innerHTML = core.wrapHighlightedCode(core.escapeHtml(formattedBody));
-        else code.textContent = formattedBody;
-        pre.append(code);
-        block.append(blockHeader, pre);
-        content.append(request, requestHeaders, responseHeaders, block);
+        content.append(
+          request,
+          createCodeBlock("请求头", formatHeaders(entry.requestHeaders)),
+          createCodeBlock("响应头", formatHeaders(entry.headers)),
+          createCodeBlock("响应体", formatBody(entry))
+        );
         if (entry.truncated) {
           const note = document.createElement("span");
           note.className = "api-result-card__truncated";
@@ -372,32 +374,43 @@
       }
     }
 
-    // Request URL 右侧提供复制完整地址入口。
-    function injectRequestUrlActions() {
-      const section = container.querySelector(".request-url");
-      if (!section || section.querySelector(".api-request-url-actions")) return;
-      const title = section.querySelector("h4");
-      const header = document.createElement("div");
-      header.className = "api-request-url-header";
-      const actions = document.createElement("div");
-      actions.className = "api-request-url-actions";
-      const copy = document.createElement("button");
-      copy.type = "button";
-      copy.className = "api-request-url-action";
-      copy.title = "复制请求地址";
-      copy.setAttribute("aria-label", "复制请求地址");
-      copy.innerHTML = COPY_ICON;
-      copy.addEventListener("click", async () => {
-        try {
-          await window.navigator.clipboard.writeText(section.querySelector("pre")?.textContent || "");
-          copy.classList.add("is-copied");
-          window.setTimeout(() => copy.classList.remove("is-copied"), 1200);
-        } catch { /* 剪贴板不可用时保持静默 */ }
-      });
-      actions.append(copy);
-      if (title) header.append(title);
-      header.append(actions);
-      section.insertBefore(header, section.firstChild);
+    // Request URL、响应头、请求耗时等 Swagger 原生 pre 统一为文档代码块。
+    function decorateMicrolightBlocks() {
+      for (const pre of container.querySelectorAll("pre.microlight:not([data-docskit-code])")) {
+        if (pre.closest(".markdown-code")) continue;
+        pre.dataset.docskitCode = "true";
+        const requestUrl = pre.closest(".request-url");
+        let label = "代码示例";
+        let heading = null;
+        if (requestUrl) {
+          label = "Request URL";
+          heading = requestUrl.querySelector("h4");
+        } else {
+          const previous = pre.previousElementSibling;
+          if (previous && previous.tagName === "H5") {
+            label = previous.textContent.trim() || label;
+            heading = previous;
+          }
+        }
+        pre.replaceWith(createCodeBlock(label, pre.textContent));
+        if (heading) heading.hidden = true;
+      }
+    }
+
+    // Try it out 与 Cancel 使用图标表达，保留无障碍名称和提示。
+    function decorateTryOutButtons() {
+      for (const button of container.querySelectorAll(".try-out__btn")) {
+        const state = button.classList.contains("cancel") ? "cancel" : "try";
+        if (button.dataset.docskitIcon === state) continue;
+        button.dataset.docskitIcon = state;
+        button.classList.add("api-try-out-button");
+        const label = state === "cancel" ? "Cancel" : "Try it out";
+        button.title = label;
+        button.setAttribute("aria-label", label);
+        button.innerHTML = state === "cancel"
+          ? '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="m6 6 12 12M18 6 6 18"/></svg>'
+          : '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M8 5v14l11-7z"/></svg>';
+      }
     }
 
     // 把 Swagger 官方响应体统一成文档代码块：顶部标题与复制按钮，移除右下角浮动按钮。
@@ -546,12 +559,18 @@
           return;
         }
         build(rows);
-        // Swagger UI 会在每次执行后重建摘要与响应体，观察并补充统一入口。
-        observer = new window.MutationObserver(() => { injectSummaryActions(); injectRequestUrlActions(); decorateResponseBlocks(); });
+        // Swagger UI 会在每次执行后重建摘要、响应体与按钮，观察并补充统一入口。
+        observer = new window.MutationObserver(() => {
+          injectSummaryActions();
+          decorateResponseBlocks();
+          decorateMicrolightBlocks();
+          decorateTryOutButtons();
+        });
         observer.observe(container, { childList: true, subtree: true });
         injectSummaryActions();
-        injectRequestUrlActions();
         decorateResponseBlocks();
+        decorateMicrolightBlocks();
+        decorateTryOutButtons();
       };
       wait();
     }

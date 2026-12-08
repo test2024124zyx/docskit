@@ -15,7 +15,11 @@ function createHarness() {
         <div class="opblock"><div class="opblock-summary"><span class="opblock-summary-method">GET</span><span class="opblock-summary-path" data-path="/users"></span></div><div class="opblock-body">GET 内容</div></div>
         <div class="opblock"><div class="opblock-summary"><span class="opblock-summary-method">POST</span><span class="opblock-summary-path" data-path="/users"></span></div><div class="opblock-body">POST 内容</div></div>
       </div>
-      <div class="request-url"><h4>Request URL</h4><pre>https://docs.test/users</pre></div>
+      <div class="request-url"><h4>Request URL</h4><pre class="microlight">https://docs.test/users</pre></div>
+      <button class="btn try-out__btn">Try it out</button>
+      <table class="live-responses-table"><tbody><tr><td>
+        <h5>Response headers</h5><pre class="microlight">content-type: application/json</pre>
+      </td></tr></tbody></table>
     </div>
   </section></main>`, { url: "https://docs.test/", pretendToBeVisual: true });
   // 浏览器中由 code-block-core.js 提供，测试显式注入同一实现。
@@ -53,10 +57,17 @@ test("接口切换器只展示当前接口，并在请求地址旁注入操作�
     select.value = "POST /users";
     select.dispatchEvent(new window.Event("change", { bubbles: true }));
     assert.deepEqual(blocks.map((block) => block.hidden), [true, false]);
-    const actions = container.querySelector(".api-request-url-actions");
-    assert.ok(actions, "请求地址右侧应注入复制入口");
-    assert.equal(actions.querySelectorAll(".api-request-url-action").length, 1);
+    const actions = container.querySelector(".request-url .code-block.markdown-code");
+    assert.ok(actions, "请求地址应统一包装为文档代码块");
+    assert.ok(actions.querySelector(".copy-button[data-copy]"));
     assert.equal(container.querySelectorAll(".api-history-summary-action").length, 2, "每个接口标题行应有历史入口");
+    const tryOut = container.querySelector(".try-out__btn");
+    assert.ok(tryOut.querySelector("svg"), "Try it out 应显示图标");
+    assert.equal(tryOut.getAttribute("aria-label"), "Try it out");
+    const headers = container.querySelector(".live-responses-table");
+    assert.ok(headers.querySelector(".code-block.markdown-code .copy-button[data-copy]"), "响应头应统一为代码块");
+    assert.equal(headers.querySelector(".microlight"), null);
+    assert.equal(headers.querySelector("h5").hidden, true);
   } finally {
     tools.unmount();
     window.close();
@@ -145,6 +156,7 @@ test("历史抽屉支持 URL 模糊搜索、清空与关闭", () => {
     assert.equal(drawer.hidden, false);
     assert.equal(drawer.querySelectorAll(".api-history-item").length, 2);
     assert.ok(drawer.querySelector(".markdown-code__line"), "历史响应体也应包装为可滚动代码行");
+    assert.equal(drawer.querySelectorAll(".api-history-item")[0].querySelectorAll(".code-block").length, 3, "历史详情应统一为请求头、响应头、响应体三个代码块");
     const search = drawer.querySelector(".api-history-drawer__search");
     search.value = "orders";
     search.dispatchEvent(new window.Event("input", { bubbles: true }));
