@@ -540,6 +540,8 @@ body[data-theme="dark"] .swatch--ink { color: #fff; }
 .markdown-code-group [role="tab"][aria-selected="true"] { color: var(--accent-dark); background: var(--accent-soft); }
 .markdown-code-group [role="tabpanel"] .markdown-code { margin: 0; border-radius: 0; }
 .api-reference { margin-top: 32px; min-width: 0; scroll-margin-top: calc(var(--topbar-height) + 32px); }
+/* 代理提示说明在线请求的实际转发路径，保持低视觉权重但不被忽略。 */
+.api-proxy-note { margin: 0 0 14px; padding: 9px 12px; color: var(--text-muted); font-size: 12px; line-height: 1.6; background: var(--surface-soft); border: 1px solid var(--border); border-radius: var(--radius-sm); }
 /* API 区域沿用官方操作组件，只统一外框、阅读字体和局部可滚动区域。 */
 .api-reference .swagger-ui { color: var(--text); font-family: var(--font-ui); }
 .api-reference .swagger-ui .wrapper { max-width: none; padding: 0; }

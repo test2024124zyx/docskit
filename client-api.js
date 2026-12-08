@@ -10,11 +10,64 @@
   const LIBRARY_TIMEOUT_MS = 30000;
   const libraryLoads = new WeakMap();
   let active = null;
+  // 逐跳头和浏览器凭据不进入代理的目标请求头，服务端会再次过滤。
+  const BLOCKED_TARGET_HEADERS = [
+    "host", "cookie", "content-length", "connection", "keep-alive", "proxy-authenticate",
+    "proxy-authorization", "proxy-connection", "te", "trailer", "transfer-encoding",
+    "upgrade", "expect"
+  ];
+  const PROXY_RESPONSE_HEADERS_TO_DROP = ["content-encoding", "content-length", "transfer-encoding", "connection", "x-docskit-proxy-error"];
+
+  function encodeBase64Url(window, text) {
+    const Encoder = window.TextEncoder || globalThis.TextEncoder;
+    const bytes = new Encoder().encode(text);
+    let binary = "";
+    for (const byte of bytes) binary += String.fromCharCode(byte);
+    return window.btoa(binary).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
+  }
+
+  // 代理请求把目标方法、头和原始字节发给同源 /api/proxy；浏览器不再受目标 API 的 CORS 限制。
+  async function createProxyRequest(window, targetUrl, init, input, requestLike) {
+    const HeadersClass = window.Headers || globalThis.Headers;
+    const FormDataClass = window.FormData || globalThis.FormData;
+    const RequestClass = window.Request || globalThis.Request;
+    const headers = new HeadersClass(init.headers || (requestLike ? input.headers : undefined));
+    for (const name of BLOCKED_TARGET_HEADERS) headers.delete(name);
+    let body = init.body;
+    if (body === undefined && requestLike && input.body) {
+      // Request 对象的请求体已经编码，复制后读取原始字节，避免消费调用方的流。
+      const contentType = input.headers.get("content-type");
+      if (contentType && !headers.has("content-type")) headers.set("content-type", contentType);
+      body = await input.clone().arrayBuffer();
+    } else if (body && FormDataClass && body instanceof FormDataClass) {
+      // FormData 必须取浏览器实际编码后的字节和 boundary，代理不能重新编码。
+      const encoded = new RequestClass(window.location.href, { method: "POST", body });
+      const contentType = encoded.headers.get("content-type");
+      if (contentType) headers.set("content-type", contentType);
+      body = await encoded.arrayBuffer();
+    }
+    const entries = [];
+    headers.forEach((value, name) => entries.push([name, value]));
+    return {
+      input: new URL("/api/proxy", window.location.href).href,
+      init: {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/octet-stream",
+          "X-Docskit-Target-Url": targetUrl.href,
+          "X-Docskit-Target-Method": String(init.method || (requestLike ? input.method : "GET") || "GET").toUpperCase(),
+          "X-Docskit-Target-Headers": encodeBase64Url(window, JSON.stringify(entries))
+        },
+        body,
+        redirect: "manual"
+      }
+    };
+  }
 
   function createConfiguration(reference, options = {}) {
     const window = options.window || globalThis.window;
     const controllers = options.controllers || new Set();
-    const allowedOrigins = new Set([window.location.origin, ...(reference.connectSources || [])]);
+    const allowedOrigins = new Set([window.location.origin, ...(reference.connectSources || []), ...(options.proxy?.allow || [])]);
     const sourceUrl = new URL(window.location.href);
     sourceUrl.hash = "";
     const configuration = {
@@ -76,14 +129,43 @@
           if (error.name === "TypeError") return new Error("请求无法完成：请检查网络、HTTPS、目标 API 的跨域 CORS 配置，以及规范中声明的服务器地址。重定向不会自动跟随。", { cause: error });
           return error;
         };
+        // 同源请求继续直连；代理启用时跨域请求交给文档站转发，目标 API 无需配置 CORS。
+        const useProxy = options.proxy?.enabled === true && url.origin !== window.location.origin;
         try {
-          // 强制禁用隐式 Cookie 与重定向，认证头仅来自读者本次输入。
-          const response = await window.fetch(input, { ...init, signal: controller.signal, credentials: "omit", redirect: "error" });
-          if (!response.body?.getReader) return response;
+          let fetchInput = input;
+          let fetchInit = { ...init, signal: controller.signal, credentials: "omit", redirect: "error" };
+          if (useProxy) {
+            const proxied = await createProxyRequest(window, url, init, input, requestLike);
+            fetchInput = proxied.input;
+            fetchInit = { ...fetchInit, ...proxied.init, signal: controller.signal };
+          }
+          const response = await window.fetch(fetchInput, fetchInit);
+          // 代理层错误通过专用响应头返回，转为可操作的中文错误，避免被误认为目标 API 的响应。
+          if (useProxy && response.headers.get("x-docskit-proxy-error") === "1") {
+            let message = "代理请求失败";
+            try {
+              const payload = await response.json();
+              if (payload && typeof payload.error === "string" && payload.error) message = payload.error;
+            } catch { /* 保持统一错误文案 */ }
+            throw new Error(message);
+          }
+          let responseHeaders = response.headers;
+          let responseUrl = response.url;
+          if (useProxy) {
+            responseHeaders = new (window.Headers || globalThis.Headers)(response.headers);
+            for (const name of PROXY_RESPONSE_HEADERS_TO_DROP) responseHeaders.delete(name);
+            responseUrl = url.href;
+          }
+          const ResponseClass = window.Response || globalThis.Response;
+          if (!response.body?.getReader) {
+            if (!useProxy) return response;
+            const wrapped = new ResponseClass(null, { status: response.status, statusText: response.statusText, headers: responseHeaders });
+            Object.defineProperty(wrapped, "url", { value: responseUrl });
+            return wrapped;
+          }
           // fetch 只等到响应头；必须持续管理响应体，才能取消慢下载及流式响应。
           const reader = response.body.getReader();
           const Stream = window.ReadableStream || globalThis.ReadableStream;
-          const ResponseClass = window.Response || globalThis.Response;
           let streamController;
           const abortBody = () => {
             streamController.error(requestError(new Error("响应读取已取消")));
@@ -112,8 +194,8 @@
           controller.signal.addEventListener("abort", abortBody, { once: true });
           streamOwnsCleanup = true;
           if (controller.signal.aborted) abortBody();
-          const wrapped = new ResponseClass(body, { status: response.status, statusText: response.statusText, headers: response.headers });
-          for (const key of ["url", "redirected", "type"]) Object.defineProperty(wrapped, key, { value: response[key] });
+          const wrapped = new ResponseClass(body, { status: response.status, statusText: response.statusText, headers: responseHeaders });
+          for (const key of ["url", "redirected", "type"]) Object.defineProperty(wrapped, key, { value: key === "url" ? responseUrl : response[key] });
           return wrapped;
         } catch (error) {
           throw requestError(error);

@@ -416,7 +416,8 @@ async function buildStaticSite(options = {}) {
   const summaries = documents.map((document) => documentSummary(document, config, base));
   const staticBuild = { base, documentUrls, routeDocuments, markdownUrls, llmsUrl: publicPath(base, "llms.txt"), llmsFullUrl: publicPath(base, "llms-full.txt") };
   const staticPageBuild = { base, bootstrapUrl: "bootstrap.json" };
-  const staticBootstrap = { staticBuild, config: publicConfig(config), tree, documents: summaries, defaultPath: homePath };
+  // 静态产物没有服务端转发能力，调试代理必须关闭，避免浏览器请求不存在的端点。
+  const staticBootstrap = { staticBuild, config: publicConfig(config, { runtime: false }), tree, documents: summaries, defaultPath: homePath };
   const makeStaticData = (currentDocument) => ({
     staticBuild: staticPageBuild,
     defaultPath: homePath,

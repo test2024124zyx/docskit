@@ -153,3 +153,76 @@ test("网络错误、调用方取消及超时都提供可操作错误并释放�
   await timedOut;
   assert.equal(controllers.size, 0);
 });
+
+test("代理启用时跨域请求发给同源代理并按协议传递目标信息", async (t) => {
+  const { window } = fixture(t);
+  const calls = [];
+  window.fetch = async (input, init) => {
+    calls.push({ input: String(input), init });
+    return { status: 201, statusText: "Created", headers: new globalThis.Headers({ "Content-Type": "text/plain" }), body: null, url: "https://docs.test/api/proxy", redirected: false, type: "basic" };
+  };
+  const config = api.createConfiguration(reference, { window, proxy: { enabled: true, allow: [] } });
+  const response = await config.customFetch("https://api.docs.test/users?q=1", {
+    method: "POST",
+    headers: { "Content-Type": "application/json", Cookie: "secret=1" },
+    body: '{"a":1}'
+  });
+  assert.equal(calls.length, 1);
+  assert.equal(calls[0].input, "https://docs.test/api/proxy");
+  assert.equal(calls[0].init.method, "POST");
+  assert.equal(calls[0].init.redirect, "manual");
+  assert.equal(calls[0].init.headers["X-Docskit-Target-Url"], "https://api.docs.test/users?q=1");
+  assert.equal(calls[0].init.headers["X-Docskit-Target-Method"], "POST");
+  assert.equal(calls[0].init.body, '{"a":1}');
+  const targetHeaders = Object.fromEntries(JSON.parse(Buffer.from(calls[0].init.headers["X-Docskit-Target-Headers"], "base64url").toString("utf8")));
+  assert.deepEqual(targetHeaders, { "content-type": "application/json" });
+  assert.equal(response.status, 201);
+  assert.equal(response.url, "https://api.docs.test/users?q=1");
+});
+
+test("代理层错误转换为中文可操作错误", async (t) => {
+  const { window } = fixture(t);
+  window.fetch = async () => ({
+    status: 403,
+    statusText: "Forbidden",
+    headers: new globalThis.Headers({ "X-Docskit-Proxy-Error": "1", "Content-Type": "application/json" }),
+    body: null,
+    json: async () => ({ error: "此 API 来源未在合同或代理白名单中声明" })
+  });
+  const config = api.createConfiguration(reference, { window, proxy: { enabled: true, allow: [] } });
+  await assert.rejects(config.customFetch("https://api.docs.test/users"), /未在合同或代理白名单/);
+});
+
+test("同源请求和未启用代理时仍由浏览器直连", async (t) => {
+  const { window } = fixture(t);
+  const calls = [];
+  window.fetch = async (input) => {
+    calls.push(String(input));
+    return { status: 200, statusText: "", headers: new globalThis.Headers(), body: null, url: "", redirected: false, type: "basic" };
+  };
+  const config = api.createConfiguration(reference, { window, proxy: { enabled: true, allow: [] } });
+  await config.customFetch("https://docs.test/api/search", { method: "GET" });
+  assert.equal(calls[0], "https://docs.test/api/search");
+  const direct = api.createConfiguration(reference, { window, proxy: { enabled: false } });
+  await direct.customFetch("https://api.docs.test/users");
+  assert.equal(calls[1], "https://api.docs.test/users");
+});
+
+test("代理转发 FormData 时保留浏览器编码后的 boundary", async (t) => {
+  const { window } = fixture(t);
+  // JSDOM 与 Node 的实现不同，统一成同一套 Fetch 类才能验证真实编码路径。
+  Object.defineProperty(window, "FormData", { configurable: true, value: globalThis.FormData });
+  Object.defineProperty(window, "Request", { configurable: true, value: globalThis.Request });
+  let captured;
+  window.fetch = async (input, init) => {
+    captured = init;
+    return { status: 204, statusText: "", headers: new globalThis.Headers(), body: null, url: "", redirected: false, type: "basic" };
+  };
+  const config = api.createConfiguration(reference, { window, proxy: { enabled: true, allow: [] } });
+  const form = new window.FormData();
+  form.append("field", "值");
+  await config.customFetch("https://api.docs.test/upload", { method: "POST", body: form });
+  const targetHeaders = Object.fromEntries(JSON.parse(Buffer.from(captured.headers["X-Docskit-Target-Headers"], "base64url").toString("utf8")));
+  assert.match(targetHeaders["content-type"], /^multipart\/form-data; boundary=/);
+  assert.ok(captured.body instanceof ArrayBuffer || ArrayBuffer.isView(captured.body));
+});

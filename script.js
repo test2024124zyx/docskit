@@ -739,6 +739,13 @@
     observeHeadings();
     renderSeo(documentData);
     if (documentData.apiReference && window.DocsKitApi) {
+      // 代理启用时说明请求转发路径，避免读者误以为浏览器直连目标 API。
+      if (state.config.api?.proxy?.enabled) {
+        const note = document.createElement("p");
+        note.className = "api-proxy-note";
+        note.textContent = "在线请求经文档站代理转发，目标地址必须来自 OpenAPI 合同或站点白名单。";
+        article.querySelector("#doc-page").appendChild(note);
+      }
       const apiContainer = document.createElement("section");
       apiContainer.className = "api-reference";
       // API 组件统一通过受控生命周期挂载，切换文档时释放请求与视图。
@@ -751,7 +758,7 @@
 
   function mountApiReference(container, reference) {
     Promise.resolve().then(() => {
-      if (container.isConnected) return window.DocsKitApi.mount(container, reference, { base: staticBuildData()?.base || "/", theme: body.dataset.theme });
+      if (container.isConnected) return window.DocsKitApi.mount(container, reference, { base: staticBuildData()?.base || "/", theme: body.dataset.theme, proxy: state.config.api?.proxy || null });
     }).catch(() => {
       if (!container.isConnected) return;
       container.innerHTML = '<p role="status">API 参考暂时无法加载，正文仍可正常阅读。</p><button class="button button--secondary" type="button">重新加载</button>';

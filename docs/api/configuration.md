@@ -21,6 +21,7 @@ icon: settings
 | `topbar` | 顶部导航栏 |
 | `markdown` | Markdown 渲染选项 |
 | `sidebar` | 侧边栏排序、图标和展开方式 |
+| `api` | API 在线调试代理的目标白名单与限制 |
 | `home` | 首页文档的相对路径 |
 | `limits` | 索引与渲染缓存的字节预算 |
 
@@ -204,6 +205,38 @@ icon: settings
 | `markdown.code.wrap` | boolean | `false` | 是否让长代码自动换行；关闭时保留横向滚动 |
 
 配置值必须是布尔值，其他类型会回退到默认值。代码围栏中的语言名称仍决定高亮语言，例如 `javascript`；不支持的语言只显示转义后的原文。
+
+## API 调试代理 (api.proxy)
+
+OpenAPI 页面中的 Try it out 默认由浏览器直连目标 API，目标未配置 CORS 时请求会被浏览器拦截。服务端代理让浏览器只请求同源 `/api/proxy`，由 DocsKit 服务端转发请求，因此目标 API 不需要为文档站点配置 CORS。
+
+代理默认开启，但只转发已声明的来源：当前文档 OpenAPI 合同 `servers`（含路径和操作级）与 OAuth2 `tokenUrl`/`refreshUrl` 中的来源，加上 `api.proxy.allow` 配置的追加白名单。静态构建没有服务端，代理始终关闭。
+
+| 字段 | 类型 | 默认值 | 说明 |
+| --- | --- | --- | --- |
+| `api.proxy.enabled` | boolean | `true` | 动态服务是否启用在线调试代理 |
+| `api.proxy.allow` | string[] | `[]` | 追加允许转发的 HTTP(S) 来源，只接受 origin（例如 `https://api.example.com`），不接受路径、查询或凭据 |
+| `api.proxy.allowPrivateNetworks` | boolean | `false` | 是否允许转发私网、回环和链路本地地址；开启前请确认风险 |
+| `api.proxy.maxRequestBytes` | number | `10485760` | 请求体上限（字节），范围 1-67108864 |
+| `api.proxy.maxResponseBytes` | number | `20971520` | 响应体上限（字节），范围 1-67108864 |
+| `api.proxy.timeoutMs` | number | `30000` | 转发超时（毫秒），范围 1000-120000 |
+| `api.proxy.maxConcurrent` | number | `16` | 同时进行的代理请求上限，范围 1-64 |
+
+代理会拒绝文档站自身、非 HTTP(S) 目标、带用户名密码的地址以及内网和保留地址（除非显式放行），不转发 Cookie，返回时移除 `Set-Cookie`，不跟随重定向，并剥离逐跳头。浏览器端和代理服务端会分别校验目标来源。非法白名单或越界数值会让配置加载失败，避免带着错误的安全设置运行。
+
+```json
+{
+  "api": {
+    "proxy": {
+      "enabled": true,
+      "allow": ["https://api.example.com"],
+      "timeoutMs": 30000
+    }
+  }
+}
+```
+
+目标 API 必须允许 DocsKit 服务器访问；反向代理部署时，请同步放宽请求体大小和超时限制。
 
 ## 侧边栏配置 (sidebar)
 

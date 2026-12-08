@@ -133,6 +133,8 @@ test("静态构建生成独立页面、离线数据、资源和安全头", async
     assert.match(skillArchive.toString("latin1"), /docskit-doc-writing\/SKILL\.md/);
     assert.doesNotMatch(indexHtml, /<\/script><script>alert/);
     assert.equal(bootstrap.config.site.title, "静态<测试>站点");
+    // 静态产物没有服务端，代理必须在构建数据中关闭。
+    assert.equal(bootstrap.config.api.proxy.enabled, false);
     assert.match(guideHtml, /href="\/docs\/styles\.css"/);
     assert.equal(staticData.staticBuild.bootstrapUrl, "bootstrap.json");
     assert.equal(bootstrap.staticBuild.documentUrls["guide/intro.md"], "/docs/guide/intro.html");

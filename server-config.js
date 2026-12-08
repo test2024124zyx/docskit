@@ -62,6 +62,18 @@ const MONO_FOLDER_ICONS = ["folder", "folder-open", "folder-plus", "folder-tree"
 const COLOR_FILE_ICONS = ["file-markdown", "file-text", "file-code", "book-open", "newspaper", "scroll-text", "graduation-cap", "notebook-tabs", "rocket", "palette", "sparkles", "flag"];
 const COLOR_FOLDER_ICONS = ["folder", "folder-open", "folder-tree", "folder-cog", "folder-git-2", "layers", "network", "workflow", "package", "blocks"];
 const MULTICOLOR_ICON_COLOR_COUNT = 3;
+// API 在线调试代理：目标必须来自合同声明或显式白名单，并受大小、超时与并发限制。
+const DEFAULT_PROXY_REQUEST_BYTES = 10 * 1024 * 1024;
+const DEFAULT_PROXY_RESPONSE_BYTES = 20 * 1024 * 1024;
+const DEFAULT_PROXY_TIMEOUT_MS = 30000;
+const DEFAULT_PROXY_MAX_CONCURRENT = 16;
+const MAX_PROXY_REQUEST_BYTES = 64 * 1024 * 1024;
+const MAX_PROXY_RESPONSE_BYTES = 64 * 1024 * 1024;
+const MIN_PROXY_TIMEOUT_MS = 1000;
+const MAX_PROXY_TIMEOUT_MS = 120000;
+const MAX_PROXY_CONCURRENT = 64;
+const MAX_PROXY_ORIGINS = 64;
+const MAX_PROXY_ORIGIN_BYTES = 8192;
 const DEFAULT_CODE_CONFIG = {
   highlight: true,
   lineNumbers: true,
@@ -120,6 +132,17 @@ const DEFAULT_CONFIG = {
     defaultFolderIcon: "",
     icons: {},
     footer: {}
+  },
+  api: {
+    proxy: {
+      enabled: true,
+      allow: [],
+      allowPrivateNetworks: false,
+      maxRequestBytes: DEFAULT_PROXY_REQUEST_BYTES,
+      maxResponseBytes: DEFAULT_PROXY_RESPONSE_BYTES,
+      timeoutMs: DEFAULT_PROXY_TIMEOUT_MS,
+      maxConcurrent: DEFAULT_PROXY_MAX_CONCURRENT
+    }
   }
 };
 
@@ -182,6 +205,66 @@ function normalizeCodeConfig(value) {
     lineNumbers: normalizeBoolean(input.lineNumbers, DEFAULT_CODE_CONFIG.lineNumbers),
     copy: normalizeBoolean(input.copy, DEFAULT_CODE_CONFIG.copy),
     wrap: normalizeBoolean(input.wrap, DEFAULT_CODE_CONFIG.wrap)
+  };
+}
+
+// 白名单只接受来源（origin），避免配置项携带路径后与合同声明产生歧义。
+function normalizeProxyOrigin(value) {
+  if (typeof value !== "string" || !value.trim()) throw new Error("api.proxy.allow 必须是 HTTP(S) 来源地址");
+  let parsed;
+  try { parsed = new URL(value.trim()); }
+  catch { throw new Error(`api.proxy.allow 地址无效：${value}`); }
+  if (!["http:", "https:"].includes(parsed.protocol) || parsed.username || parsed.password || parsed.pathname !== "/" || parsed.search || parsed.hash) {
+    throw new Error(`api.proxy.allow 只接受不含路径、查询和凭据的 HTTP(S) 来源：${value}`);
+  }
+  return parsed.origin;
+}
+
+function normalizeProxyOrigins(value) {
+  if (value === undefined) return [];
+  if (!Array.isArray(value)) throw new Error("api.proxy.allow 必须是数组");
+  const origins = [...new Set(value.map(normalizeProxyOrigin))];
+  if (origins.length > MAX_PROXY_ORIGINS) throw new Error(`api.proxy.allow 不能超过 ${MAX_PROXY_ORIGINS} 项`);
+  if (Buffer.byteLength(origins.join(" ")) > MAX_PROXY_ORIGIN_BYTES) throw new Error(`api.proxy.allow 超过 ${MAX_PROXY_ORIGIN_BYTES} 字节`);
+  return origins;
+}
+
+function normalizeProxyBytes(value, fallback, maxBytes, label) {
+  if (value === undefined) return fallback;
+  if (!Number.isSafeInteger(value) || value <= 0 || value > maxBytes) throw new Error(`${label} 必须是 1-${maxBytes} 之间的整数`);
+  return value;
+}
+
+function normalizeProxyTimeout(value) {
+  if (value === undefined) return DEFAULT_PROXY_TIMEOUT_MS;
+  if (!Number.isSafeInteger(value) || value < MIN_PROXY_TIMEOUT_MS || value > MAX_PROXY_TIMEOUT_MS) {
+    throw new Error(`api.proxy.timeoutMs 必须是 ${MIN_PROXY_TIMEOUT_MS}-${MAX_PROXY_TIMEOUT_MS} 之间的整数`);
+  }
+  return value;
+}
+
+function normalizeProxyConcurrency(value) {
+  if (value === undefined) return DEFAULT_PROXY_MAX_CONCURRENT;
+  if (!Number.isSafeInteger(value) || value < 1 || value > MAX_PROXY_CONCURRENT) {
+    throw new Error(`api.proxy.maxConcurrent 必须是 1-${MAX_PROXY_CONCURRENT} 之间的整数`);
+  }
+  return value;
+}
+
+// 配置错误直接抛出，让运维在发布站点前发现代理来源或预算问题。
+function normalizeApiConfig(value) {
+  const input = isObject(value) ? value : {};
+  const proxy = isObject(input.proxy) ? input.proxy : {};
+  return {
+    proxy: {
+      enabled: normalizeBoolean(proxy.enabled, DEFAULT_CONFIG.api.proxy.enabled),
+      allow: normalizeProxyOrigins(proxy.allow),
+      allowPrivateNetworks: normalizeBoolean(proxy.allowPrivateNetworks, DEFAULT_CONFIG.api.proxy.allowPrivateNetworks),
+      maxRequestBytes: normalizeProxyBytes(proxy.maxRequestBytes, DEFAULT_PROXY_REQUEST_BYTES, MAX_PROXY_REQUEST_BYTES, "api.proxy.maxRequestBytes"),
+      maxResponseBytes: normalizeProxyBytes(proxy.maxResponseBytes, DEFAULT_PROXY_RESPONSE_BYTES, MAX_PROXY_RESPONSE_BYTES, "api.proxy.maxResponseBytes"),
+      timeoutMs: normalizeProxyTimeout(proxy.timeoutMs),
+      maxConcurrent: normalizeProxyConcurrency(proxy.maxConcurrent)
+    }
   };
 }
 
@@ -309,7 +392,8 @@ function mergeConfig(source) {
       ...markdownInput,
       code: normalizeCodeConfig(markdownInput.code)
     },
-    sidebar: { ...sidebar, iconColor: normalizeColorValue(sidebar.iconColor) }
+    sidebar: { ...sidebar, iconColor: normalizeColorValue(sidebar.iconColor) },
+    api: normalizeApiConfig(input.api)
   };
 }
 
@@ -439,6 +523,17 @@ module.exports = {
   COLOR_FILE_ICONS,
   COLOR_FOLDER_ICONS,
   MULTICOLOR_ICON_COLOR_COUNT,
+  DEFAULT_PROXY_REQUEST_BYTES,
+  DEFAULT_PROXY_RESPONSE_BYTES,
+  DEFAULT_PROXY_TIMEOUT_MS,
+  DEFAULT_PROXY_MAX_CONCURRENT,
+  MAX_PROXY_REQUEST_BYTES,
+  MAX_PROXY_RESPONSE_BYTES,
+  MIN_PROXY_TIMEOUT_MS,
+  MAX_PROXY_TIMEOUT_MS,
+  MAX_PROXY_CONCURRENT,
+  MAX_PROXY_ORIGINS,
+  MAX_PROXY_ORIGIN_BYTES,
   DEFAULT_CONFIG,
   cliArgs,
   port,
@@ -451,6 +546,9 @@ module.exports = {
   normalizeIconPalette,
   normalizeColorValue,
   normalizeFooterLinks,
+  normalizeProxyOrigin,
+  normalizeProxyOrigins,
+  normalizeApiConfig,
   mergeConfig,
   resolveFromRoot,
   pathSetting,

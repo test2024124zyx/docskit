@@ -17,6 +17,7 @@ const {
 const { searchDocuments } = require("./search-core");
 const { renderLlms, exportMarkdown } = require("./server-exports");
 const { apiConnectSources } = require("./server-api-policy");
+const { handleProxyRequest } = require("./server-proxy");
 const { renderDocumentSection } = require("./document-view");
 
 const {
@@ -378,11 +379,14 @@ function cachedSearchResults(documents, query, config) {
   return results;
 }
 
-function publicConfig(config) {
+function publicConfig(config, options = {}) {
   const site = config.site || {};
   const sidebar = config.sidebar || {};
   const seo = isObject(site.seo) ? site.seo : {};
   const footer = isObject(site.footer) ? site.footer : {};
+  const proxy = config.api?.proxy || DEFAULT_CONFIG.api.proxy;
+  // 静态产物没有服务端，必须强制关闭在线调试代理。
+  const runtime = options.runtime !== false;
   const publicMedia = (value) => {
     if (!isObject(value)) return typeof value === "string" ? value : "";
     return { src: typeof value.src === "string" ? value.src : "", url: typeof value.url === "string" ? value.url : "", alt: typeof value.alt === "string" ? value.alt : "" };
@@ -444,6 +448,12 @@ function publicConfig(config) {
       icons: isObject(sidebar.icons) ? sidebar.icons : {},
       fileIcons: isObject(sidebar.fileIcons) ? sidebar.fileIcons : {},
       folderIcons: isObject(sidebar.folderIcons) ? sidebar.folderIcons : {}
+    },
+    api: {
+      proxy: {
+        enabled: runtime && proxy.enabled !== false,
+        allow: Array.isArray(proxy.allow) ? proxy.allow : []
+      }
     }
   };
 }
@@ -580,7 +590,7 @@ async function handleRequest(request, response, options = {}) {
   let requestUrl;
   try { requestUrl = new URL(request.url, `http://${request.headers.host || "localhost"}`); }
   catch { throw createHttpError(400, "无效请求地址"); }
-  if (!["GET", "HEAD"].includes(request.method)) return jsonResponse(response, 405, { error: "只支持 GET 和 HEAD 请求" }, { request, cacheControl: "no-store" });
+  if (!["GET", "HEAD"].includes(request.method) && requestUrl.pathname !== "/api/proxy") return jsonResponse(response, 405, { error: "只支持 GET 和 HEAD 请求" }, { request, cacheControl: "no-store" });
   if (requestUrl.pathname === "/healthz") return jsonResponse(response, 200, { status: "ok", service: "docs-kit" }, { request, cacheControl: "no-store" });
 
   const current = await loadCurrentConfig();
@@ -601,6 +611,17 @@ async function handleRequest(request, response, options = {}) {
     } catch (error) {
       throw createHttpError(503, "文档服务尚未就绪", error);
     }
+  }
+
+  // API 在线调试代理：目标必须来自合同声明来源或站点配置白名单，浏览器只与本站通信。
+  if (requestUrl.pathname === "/api/proxy") {
+    const proxy = config.api?.proxy || DEFAULT_CONFIG.api.proxy;
+    if (proxy.enabled !== true) return jsonResponse(response, 404, { error: "接口不存在" }, { request, cacheControl: "no-store" });
+    const index = await loadIndex();
+    const allowedOrigins = new Set([...(index.connectSources || []), ...(proxy.allow || [])]);
+    const trustedSite = trustedSiteOrigin(config, requestUrl);
+    const siteOrigin = trustedSite ? new URL(trustedSite).origin : requestUrl.origin;
+    return handleProxyRequest(request, response, { settings: proxy, allowedOrigins, siteOrigin });
   }
 
   if (requestUrl.pathname === "/api/bootstrap") {
