@@ -759,6 +759,13 @@
     });
   }
 
+  // 页面操作图标只属于当前文档；进入加载、空态或错误态时立即清空，避免复制到上一页内容。
+  function clearPageActions() {
+    const actions = $("#page-actions");
+    actions.replaceChildren();
+    actions.hidden = true;
+  }
+
   function renderEmptyDocument(message) {
     window.DocsKitApi?.unmount();
     state.currentDocument = null;
@@ -766,6 +773,7 @@
     $("#doc-content").innerHTML = `<section class="doc-section empty-document"><div class="empty-document__icon">${iconSvg("file-text", "empty-document__icon-svg")}</div><h1>还没有 Markdown 文档</h1><p>${escapeHtml(message)}</p><code>docs/your-file.md</code></section>`;
     $("#doc-content").setAttribute("aria-busy", "false");
     $("#breadcrumb").replaceChildren();
+    clearPageActions();
     renderToc([]);
     setActiveNav("");
     state.headingObserver?.disconnect();
@@ -779,6 +787,7 @@
     renderToc([]);
     setActiveNav("");
     $("#breadcrumb").replaceChildren();
+    clearPageActions();
     const title = error.status === 404 ? "找不到文档" : request.bootstrap ? "文档站点暂时无法加载" : "文档暂时无法加载";
     const article = $("#doc-content");
     article.setAttribute("aria-busy", "false");
@@ -804,6 +813,7 @@
     window.DocsKitApi?.unmount();
     $("#doc-content").setAttribute("aria-busy", "true");
     $("#doc-content").innerHTML = '<div class="loading-state"><span class="loading-spinner"></span>正在加载文档...</div>';
+    clearPageActions();
     try {
       const endpoint = staticBuildData()
         ? staticDocumentDataUrl(pathValue)

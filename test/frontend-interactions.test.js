@@ -256,14 +256,19 @@ test("阅读复制按钮展示进行中与成功失败反馈，重复点击不�
     let calls = 0;
     Object.defineProperty(window.navigator, "clipboard", { configurable: true, value: { writeText: () => { calls += 1; return new Promise((resolve) => { release = resolve; }); } } });
     const markdown = document.querySelector('[data-action="copy-markdown"]');
+    // 页面操作以图标固定在面包屑行右侧：可见文本为空，状态通过可访问名称和气泡提示表达。
+    assert.equal(markdown.parentElement.id, "page-actions");
+    assert.ok(markdown.closest(".page-toolbar")?.querySelector("#breadcrumb"));
+    assert.equal(markdown.textContent.trim(), "");
+    const initialIcon = markdown.innerHTML;
     markdown.click();
     markdown.click();
     assert.equal(calls, 1);
-    assert.equal(markdown.textContent, "正在复制…");
+    assert.equal(markdown.getAttribute("aria-label"), "复制 Markdown：正在复制…");
     assert.equal(markdown.getAttribute("aria-busy"), "true");
     release();
     await delay();
-    assert.equal(markdown.textContent, "已复制");
+    assert.equal(markdown.getAttribute("aria-label"), "复制 Markdown：已复制");
     assert.equal(markdown.dataset.copyState, "success");
     assert.equal(markdown.hasAttribute("aria-busy"), false);
     assert.match(document.querySelector(".toast-region").textContent, /Markdown 已复制/);
@@ -280,10 +285,44 @@ test("阅读复制按钮展示进行中与成功失败反馈，重复点击不�
     assert.equal(headingCopy.dataset.copyState, "success");
     assert.match(headingCopy.getAttribute("aria-label"), /已复制/);
     await delay(1850);
-    assert.equal(markdown.textContent, "复制 Markdown");
+    assert.equal(markdown.getAttribute("aria-label"), "复制 Markdown");
+    assert.equal(markdown.innerHTML, initialIcon);
     assert.equal(headingCopy.getAttribute("aria-label"), "复制“认证”章节链接");
     assert.equal(headingCopy.hasAttribute("data-copy-state"), false);
   } finally { release?.(); mounted.cleanup(); }
+});
+
+test("页面操作图标位于面包屑行，跟随文档切换重建并在无操作时隐藏", async () => {
+  const mounted = await mount({ response: (endpoint) => {
+    if (!endpoint.startsWith("/api/document")) return null;
+    const target = new URL(endpoint, "http://docs.test").searchParams.get("path");
+    if (target === "guide/api.md") return { ok: true, json: async () => ({ ...documentData("guide/api.md") }) };
+    return { ok: true, json: async () => ({ ...documentData(), markdown: "## 认证\n正文", markdownUrl: "/raw/guide/intro.md", apiReference: { path: "openapi.yaml" } }) };
+  } });
+  try {
+    const { document } = mounted;
+    const actions = document.getElementById("page-actions");
+    assert.equal(actions.hidden, false);
+    assert.ok(actions.closest(".page-toolbar")?.querySelector("#breadcrumb"));
+    const copy = actions.querySelector('[data-action="copy-markdown"]');
+    assert.equal(copy.getAttribute("aria-label"), "复制 Markdown");
+    assert.equal(copy.textContent.trim(), "");
+    assert.ok(copy.querySelector("svg"));
+    const download = actions.querySelector("a[download]");
+    assert.equal(download.getAttribute("aria-label"), "下载 Markdown");
+    assert.equal(download.textContent.trim(), "");
+    const api = actions.querySelector('a[href="#docskit-api-reference"]');
+    assert.equal(api.getAttribute("aria-label"), "查看 API 与在线调试");
+    assert.equal(api.textContent.trim(), "");
+    document.querySelector('[data-doc-path="guide/api.md"]').click();
+    // 加载新文档时先清空上一页操作，防止复制到过期内容。
+    assert.equal(actions.children.length, 0);
+    assert.equal(actions.hidden, true);
+    await delay();
+    // 新文档没有 Markdown 原文与下载地址，操作区保持隐藏。
+    assert.equal(actions.children.length, 0);
+    assert.equal(actions.hidden, true);
+  } finally { mounted.cleanup(); }
 });
 
 test("切换文档保留首屏下方的移动目录与标题链接，迟到复制不污染新页面", async () => {
@@ -356,7 +395,8 @@ test("代码组同步语言并支持方向键，复制Markdown保留原始正文
     document.querySelector('[data-action="copy-markdown"]').click();
     await delay();
     assert.equal(copied, original);
-    assert.equal(document.querySelector('.document-toolbar a[download]').getAttribute("href"), "/raw/guide/intro.md");
+    assert.equal(document.querySelector('#page-actions a[download]').getAttribute("href"), "/raw/guide/intro.md");
+    assert.equal(document.querySelector('#page-actions a[download]').getAttribute("aria-label"), "下载 Markdown");
   } finally { mounted.cleanup(); }
 });
 
@@ -480,7 +520,7 @@ test("API增强失败不破坏正文并可重试，切文档清理旧实例", as
     assert.ok(mounted.document.querySelector(".markdown-body h2"));
     assert.equal(mounted.document.getElementById("api-reference"), null);
     assert.ok(mounted.document.getElementById("docskit-api-reference"));
-    assert.ok(mounted.document.querySelector('.document-toolbar a[href="#docskit-api-reference"]'));
+    assert.ok(mounted.document.querySelector('#page-actions a[href="#docskit-api-reference"]'));
     assert.match(mounted.document.querySelector(".api-reference").textContent, /API 参考暂时无法加载/);
     mounted.document.querySelector(".api-reference button").click();
     await delay();

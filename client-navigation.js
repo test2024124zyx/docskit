@@ -350,14 +350,15 @@
     event.preventDefault();
     focusable[(index + (event.shiftKey ? -1 : 1) + focusable.length) % focusable.length]?.focus();
   }
-  function bindCopyFeedback(button, value, successMessage, errorMessage, iconOnly = false) {
+  // iconClass 非空时按纯图标按钮渲染复制反馈，用图标和可访问名称替代可见文字。
+  function bindCopyFeedback(button, value, successMessage, errorMessage, iconClass = "") {
     const original = { html: button.innerHTML, label: button.getAttribute("aria-label"), title: button.title };
     let copying = false;
     let resetTimer;
     const update = (phase, label, icon) => {
       button.dataset.copyState = phase;
-      if (iconOnly) {
-        button.innerHTML = iconSvg(icon, "heading-copy__icon");
+      if (iconClass) {
+        button.innerHTML = iconSvg(icon, iconClass);
         button.setAttribute("aria-label", `${original.label}：${label}`);
       } else button.textContent = label;
       button.title = label;
@@ -387,30 +388,41 @@
   function renderReadingTools(data) {
     const article = $("#doc-content");
     renderCodeGroups(article);
-    const toolbar = document.createElement("div");
-    toolbar.className = "document-toolbar";
+    // 页面级操作以图标形式固定在面包屑行右侧；每次切换文档整组重建，避免残留上一页的操作。
+    const actions = $("#page-actions");
+    actions.replaceChildren();
     if (typeof data.markdown === "string") {
       const copy = document.createElement("button");
       copy.type = "button";
       copy.dataset.action = "copy-markdown";
-      copy.textContent = "复制 Markdown";
-      bindCopyFeedback(copy, () => data.markdown, "Markdown 已复制", "复制失败，请下载 Markdown");
-      toolbar.appendChild(copy);
+      copy.className = "page-action";
+      copy.setAttribute("aria-label", "复制 Markdown");
+      copy.title = "复制 Markdown";
+      copy.innerHTML = iconSvg("copy", "page-action__icon");
+      bindCopyFeedback(copy, () => data.markdown, "Markdown 已复制", "复制失败，请下载 Markdown", "page-action__icon");
+      actions.appendChild(copy);
     }
     if (data.markdownUrl) {
       const download = document.createElement("a");
+      download.className = "page-action";
       download.href = data.markdownUrl;
       download.download = data.path.split("/").at(-1);
-      download.textContent = "下载 Markdown";
-      toolbar.appendChild(download);
+      download.setAttribute("aria-label", "下载 Markdown");
+      download.title = "下载 Markdown";
+      download.innerHTML = iconSvg("download", "page-action__icon");
+      actions.appendChild(download);
     }
     if (data.apiReference) {
       const api = document.createElement("a");
+      api.className = "page-action page-action--accent";
       api.href = "#docskit-api-reference";
-      api.textContent = "查看 API 与在线调试";
-      toolbar.appendChild(api);
+      api.setAttribute("aria-label", "查看 API 与在线调试");
+      api.title = "查看 API 与在线调试";
+      api.innerHTML = iconSvg("terminal", "page-action__icon");
+      actions.appendChild(api);
     }
-    if (toolbar.children.length) article.querySelector(".doc-meta")?.after(toolbar);
+    // 没有可执行操作时不占位，保持面包屑右侧留白。
+    actions.hidden = actions.children.length === 0;
     const flattened = [];
     const visit = (nodes) => nodes.forEach((node) => node.type === "directory" ? visit(node.children || []) : flattened.push(node));
     visit(state.tree);
@@ -441,7 +453,7 @@
       button.setAttribute("aria-label", `复制“${heading.textContent}”章节链接`);
       button.title = "复制章节链接";
       button.innerHTML = iconSvg("link", "heading-copy__icon");
-      bindCopyFeedback(button, () => new URL(docUrl(data.path, encodeURIComponent(heading.id)), window.location.href).href, "章节链接已复制", "复制失败，请复制地址栏链接", true);
+      bindCopyFeedback(button, () => new URL(docUrl(data.path, encodeURIComponent(heading.id)), window.location.href).href, "章节链接已复制", "复制失败，请复制地址栏链接", "heading-copy__icon");
       heading.appendChild(button);
     });
   }
