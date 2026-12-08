@@ -467,7 +467,8 @@ body[data-theme="dark"] .swatch--ink { color: #fff; }
 .markdown-code__line { display: block; min-width: max-content; line-height: 1.6; }
 .markdown-code__pre--line-numbers .markdown-code__line::before { counter-increment: markdown-line; content: counter(markdown-line); display: inline-block; min-width: 2.5em; padding-right: 12px; margin-right: 12px; text-align: right; color: var(--code-muted); border-right: 1px solid var(--code-border); user-select: none; }
 .markdown-code__pre--wrap .markdown-code__line { white-space: pre-wrap; overflow-wrap: anywhere; word-break: break-word; }
-.markdown-code__content { display: block; flex: 1 1 auto; align-self: stretch; min-width: 0; padding: 18px 20px 20px; color: var(--code-text); font-family: var(--font-code); font-size: 13px; line-height: 1.6; white-space: pre; }
+/* 代码块内容选择器必须高于 .markdown-body pre code 的默认内边距重置。 */
+.markdown-code .markdown-code__content { display: block; flex: 1 1 auto; align-self: stretch; min-width: 0; padding: 18px 20px 20px; color: var(--code-text); font-family: var(--font-code); font-size: 13px; line-height: 1.6; white-space: pre; }
 .markdown-code__pre--wrap { white-space: pre-wrap; overflow-wrap: anywhere; }
 /* 宽表只在自身容器内滚动，保持正文宽度和参数列的可读性。 */
 .markdown-table-wrap { width: 100%; max-width: 100%; min-width: 0; margin: 23px 0 29px; overflow-x: auto; overscroll-behavior-x: contain; border: 1px solid var(--border); border-radius: 5px; }

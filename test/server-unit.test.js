@@ -425,7 +425,7 @@ test("代码块布局不会拉伸行号栏并覆盖常见高亮 token", () => {
   assert.match(styles, /\.markdown-code__content \.hljs-punctuation/);
   assert.match(styles, /\.markdown-code__content \.hljs-operator/);
   assert.match(styles, /\.markdown-code__line \{[^}]*line-height: 1\.6;/s);
-  assert.match(styles, /\.markdown-code__content \{[^}]*line-height: 1\.6;/s);
+  assert.match(styles, /\.markdown-code \.markdown-code__content \{[^}]*padding: 18px 20px 20px;[^}]*line-height: 1\.6;/s);
   assert.match(styles, /\.markdown-code__pre--wrap \.markdown-code__line \{[^}]*white-space: pre-wrap;/s);
   assert.doesNotMatch(styles, /grid-template-columns: auto minmax\(0, max-content\)/);
 
