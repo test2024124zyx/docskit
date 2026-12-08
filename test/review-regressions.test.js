@@ -37,9 +37,9 @@ function readCodeLines(code) {
 }
 
 function extractClientFunctions() {
-  const start = clientSource.indexOf("  function wrapHighlightedCode(");
+  const start = clientSource.indexOf("  const wrapHighlightedCode = codeBlock.wrapHighlightedCode;");
   const end = clientSource.indexOf("\n  function renderDocument(", start);
-  assert.ok(start >= 0 && end > start, "客户端应包含平衡高亮标签的分行函数");
+  assert.ok(start >= 0 && end > start, "客户端应复用共享的代码块分行实现");
   return clientSource.slice(start, end);
 }
 
@@ -142,23 +142,6 @@ test("真实语法高亮的跨行注释、字符串、空行被包装为独立�
   }
 });
 
-test("服务端与客户端的高亮分行算法输出一致并保留嵌套标签", () => {
-  const wrap = vm.runInNewContext(extractClientFunctions() + "\nwrapHighlightedCode;");
-  for (const html of [
-    '<span class="hljs-comment">/* first\n\nlast */</span>',
-    '<span class="outer">a<span class="inner">b\nc</span>d\ne</span>',
-    "plain\n\ntext\n", ""
-  ]) {
-    assert.equal(wrap(html), markdown.wrapHighlightedCode(html));
-    const dom = new JSDOM(`<code>${wrap(html)}</code>`);
-    try {
-      const code = dom.window.document.querySelector("code");
-      assert.equal(code.querySelectorAll(".markdown-code__line .markdown-code__line").length, 0);
-      assert.equal(code.children.length, html.split("\n").length);
-    } finally { dom.window.close(); }
-  }
-});
-
 test("超过 100 行的客户端延迟高亮保留源码、空行和跨行标签", async () => {
   const source = ["/* start", "", ...Array.from({ length: 101 }, (_, index) => `comment ${index}`), "end */"].join("\n");
   const rendered = markdown.renderMarkdown("```js\n" + source + "\n```", "lazy.md", { code: { copy: false } });
@@ -169,6 +152,7 @@ test("超过 100 行的客户端延迟高亮保留源码、空行和跨行标签
     let highlightedSource;
     const highlight = vm.runInNewContext(extractClientFunctions() + "\nhighlightCodeBlocks;", {
       window: { requestIdleCallback: (callback) => callback() },
+      codeBlock: require("../code-block-core"),
       loadHighlightJs: async () => ({
         getLanguage: (language) => hljs.getLanguage(language),
         highlight: (text, options) => { highlightedSource = text; return hljs.highlight(text, options); }

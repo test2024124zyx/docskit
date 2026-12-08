@@ -2,11 +2,12 @@
 
 const hljs = require("highlight.js/lib/common");
 const { escapeHtml } = require("./markdown-text");
-const DEFAULT_CODE_LANGUAGE = "code";
+const codeBlock = require("./code-block-core");
+
+const DEFAULT_CODE_LANGUAGE = codeBlock.DEFAULT_CODE_LANGUAGE;
 const LAZY_HIGHLIGHT_LINE_THRESHOLD = 100;
 const LAZY_HIGHLIGHT_CHARACTER_THRESHOLD = 20000;
 const MATH_LANGUAGES = new Set(["math", "latex", "tex"]);
-const DEFAULT_CODE_OPTIONS = { highlight: true, lineNumbers: true, copy: true, wrap: false };
 
 function highlightedCode(code, language) {
   const normalized = String(language || "").toLowerCase();
@@ -18,41 +19,14 @@ function highlightedCode(code, language) {
 }
 
 function normalizeCodeOptions(value) {
-  const input = value && typeof value === "object" && !Array.isArray(value) ? value : {};
-  return Object.fromEntries(Object.entries(DEFAULT_CODE_OPTIONS).map(([key, fallback]) => [key, typeof input[key] === "boolean" ? input[key] : fallback]));
+  return codeBlock.normalizeCodeOptions(value);
 }
 
 function renderCodeHeader(node, options) {
-  const copy = options.copy ? `<button class="copy-button" type="button" data-copy="${escapeHtml(node.code)}"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="8" y="8" width="11" height="11" rx="1.5" /><path d="M5 16V5a1 1 0 0 1 1-1h11" /></svg><span>复制</span></button>` : "";
-  return `<div class="code-header"><span>${escapeHtml(node.label || node.language)}</span>${copy}</div>`;
+  return codeBlock.renderCodeHeader({ label: node.label, language: node.language, code: node.code, copy: options.copy });
 }
 
-// 跨行高亮标签逐行闭合并重开，复制内容和行号不受嵌套 span 影响。
-function wrapHighlightedCode(html) {
-  const source = String(html);
-  const openTags = [];
-  const lines = [];
-  let line = "";
-  let offset = 0;
-  const append = () => {
-    const empty = line.replace(/<\/?span\b[^>]*>/g, "") === "";
-    lines.push(`<span class="markdown-code__line"${empty ? ' data-code-empty=""' : ""}>${line}${empty ? " " : ""}${"</span>".repeat(openTags.length)}</span>`);
-    line = openTags.join("");
-  };
-  for (const token of source.matchAll(/<\/?span\b[^>]*>|\n/g)) {
-    line += source.slice(offset, token.index);
-    if (token[0] === "\n") append();
-    else {
-      line += token[0];
-      if (token[0].startsWith("</")) openTags.pop();
-      else openTags.push(token[0]);
-    }
-    offset = token.index + token[0].length;
-  }
-  line += source.slice(offset);
-  append();
-  return lines.join("");
-}
+const wrapHighlightedCode = codeBlock.wrapHighlightedCode;
 
 function renderCodeBlock(node, options = {}, renderMathBlock) {
   const settings = normalizeCodeOptions(options);
@@ -62,11 +36,15 @@ function renderCodeBlock(node, options = {}, renderMathBlock) {
   if (language === "mermaid") return `<div class="code-block markdown-code markdown-diagram" data-language="mermaid">${header}<div class="markdown-mermaid__source" data-mermaid-source>${escapeHtml(node.code)}</div><pre class="markdown-mermaid__fallback"><code>${escapeHtml(node.code)}</code></pre></div>`;
   const source = String(node.code || "");
   const lazy = settings.highlight && (source.length > LAZY_HIGHLIGHT_CHARACTER_THRESHOLD || source.split("\n").length > LAZY_HIGHLIGHT_LINE_THRESHOLD);
-  const highlighted = settings.highlight && !lazy;
-  const preClasses = ["markdown-code__pre", settings.lineNumbers ? "markdown-code__pre--line-numbers" : "", settings.wrap ? "markdown-code__pre--wrap" : ""].filter(Boolean).join(" ");
-  const codeClasses = ["markdown-code__content", highlighted ? "hljs" : ""].filter(Boolean).join(" ");
-  const content = wrapHighlightedCode(highlighted ? highlightedCode(source, language) : escapeHtml(source));
-  return `<div class="code-block markdown-code" data-language="${escapeHtml(language)}"${lazy ? ` data-lazy-highlight="${escapeHtml(language)}"` : ""}>${header}<pre class="${preClasses}"><code class="${codeClasses}">${content}</code></pre></div>`;
+  return codeBlock.renderCodeBlock({
+    code: source,
+    language,
+    label: node.label,
+    // 超过阈值的代码块由浏览器延迟高亮，服务端只输出安全的转义源码。
+    highlightedHtml: settings.highlight && !lazy ? highlightedCode(source, language) : undefined,
+    options: settings,
+    lazy
+  });
 }
 
 function renderCodeGroup(node, groupIndex, options, renderMathBlock) {

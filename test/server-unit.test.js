@@ -419,14 +419,14 @@ test("代码块布局不会拉伸行号栏并覆盖常见高亮 token", () => {
   assert.match(rendered.html, /class="hljs-attr">&quot;enabled&quot;<\/span>/);
   assert.match(rendered.html, /class="hljs-literal"><span class="hljs-keyword">true<\/span>/);
   assert.match(rendered.html, /class="hljs-number">1<\/span>/);
-  assert.match(styles, /\.markdown-body \.markdown-code__pre \{[^}]*display: flex;/s);
-  assert.match(styles, /\.markdown-body \.markdown-code__pre--line-numbers \{[^}]*counter-reset: markdown-line;/s);
-  assert.match(styles, /\.markdown-body \.markdown-code__pre--line-numbers \.markdown-code__line::before \{[^}]*counter-increment: markdown-line;/s);
-  assert.match(styles, /\.markdown-body \.markdown-code__content \.hljs-punctuation/);
-  assert.match(styles, /\.markdown-body \.markdown-code__content \.hljs-operator/);
-  assert.match(styles, /\.markdown-body \.markdown-code__line \{[^}]*line-height: 1\.6;/s);
-  assert.match(styles, /\.markdown-body \.markdown-code__content \{[^}]*line-height: 1\.6;/s);
-  assert.match(styles, /\.markdown-body \.markdown-code__pre--wrap \.markdown-code__line \{[^}]*white-space: pre-wrap;/s);
+  assert.match(styles, /\.markdown-code__pre \{[^}]*display: flex;/s);
+  assert.match(styles, /\.markdown-code__pre--line-numbers \{[^}]*counter-reset: markdown-line;/s);
+  assert.match(styles, /\.markdown-code__pre--line-numbers \.markdown-code__line::before \{[^}]*counter-increment: markdown-line;/s);
+  assert.match(styles, /\.markdown-code__content \.hljs-punctuation/);
+  assert.match(styles, /\.markdown-code__content \.hljs-operator/);
+  assert.match(styles, /\.markdown-code__line \{[^}]*line-height: 1\.6;/s);
+  assert.match(styles, /\.markdown-code__content \{[^}]*line-height: 1\.6;/s);
+  assert.match(styles, /\.markdown-code__pre--wrap \.markdown-code__line \{[^}]*white-space: pre-wrap;/s);
   assert.doesNotMatch(styles, /grid-template-columns: auto minmax\(0, max-content\)/);
 
   const compactCode = renderMarkdown("```javascript\n第一行\n第二行\n```", "code.md");

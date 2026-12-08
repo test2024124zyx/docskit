@@ -11,6 +11,7 @@ test("应用和 vendor 代码每次使用前重新验证，发布更新后相同
   const root = await fs.mkdtemp(path.join(os.tmpdir(), "docskit-resource-cache-"));
   const codeResources = [
     ["/script.js", "script.js"],
+    ["/code-block-core.js", "code-block-core.js"],
     ["/client-api.js", "client-api.js"],
     ["/client-api-renderer.js", "client-api-renderer.js"],
     ["/client-api-snippets.js", "client-api-snippets.js"],

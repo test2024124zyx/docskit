@@ -1,5 +1,7 @@
 (function () {
   const body = document.body;
+  // 文档代码块与 API 请求示例共用同一套结构、分行和复制实现。
+  const codeBlock = window.DocsKitCodeBlockCore;
   const state = {
     config: null,
     staticBuild: null,
@@ -663,34 +665,11 @@
     return state.hljsPromise;
   }
 
-  // 与服务端一致地平衡跨行高亮标签；回归测试校验两端输出一致。
-  function wrapHighlightedCode(html) {
-    const source = String(html);
-    const openTags = [];
-    const lines = [];
-    const tokens = /<\/?span\b[^>]*>|\n/g;
-    let line = "";
-    let offset = 0;
-    const appendLine = () => {
-      const empty = line.replace(/<\/?span\b[^>]*>/g, "") === "";
-      lines.push(`<span class="markdown-code__line"${empty ? ' data-code-empty=""' : ""}>${line}${empty ? " " : ""}${"</span>".repeat(openTags.length)}</span>`);
-      line = openTags.join("");
-    };
-    for (const token of source.matchAll(tokens)) {
-      line += source.slice(offset, token.index);
-      if (token[0] === "\n") {
-        appendLine();
-      } else {
-        line += token[0];
-        if (token[0].startsWith("</")) openTags.pop();
-        else openTags.push(token[0]);
-      }
-      offset = token.index + token[0].length;
-    }
-    line += source.slice(offset);
-    appendLine();
-    return lines.join("");
-  }
+  // API 请求示例按需复用文档代码块的高亮加载与分行能力。
+  window.DocsKitCodeBlock = { load: loadHighlightJs };
+
+  // 与服务端和 API 请求示例共享同一套高亮分行实现。
+  const wrapHighlightedCode = codeBlock.wrapHighlightedCode;
 
   function highlightCodeBlocks(container) {
     const lazyBlocks = Array.from(container.querySelectorAll("[data-lazy-highlight]"));

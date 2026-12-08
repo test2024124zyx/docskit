@@ -35,7 +35,7 @@ async function mountTheme({ stored = null, dark = false, readFailure = false, wr
   window.requestAnimationFrame = (callback) => callback();
   window.fetch = async () => ({ ok: true, json: async () => ({ config: { topbar: { themeToggle }, site: {}, sidebar: {} }, tree: [], documents: [], defaultPath: "" }) });
   try {
-    for (const file of ["search-core.js", "client-search.js", "client-navigation.js", "script.js"]) {
+    for (const file of ["search-core.js", "code-block-core.js", "client-search.js", "client-navigation.js", "script.js"]) {
       vm.runInContext(fs.readFileSync(path.join(ROOT, file), "utf8"), dom.getInternalVMContext(), { filename: pathToFileURL(path.join(ROOT, file)).href });
     }
     for (let attempt = 0; attempt < MAX_BOOTSTRAP_ATTEMPTS && !window.document.querySelector('[data-action="open-search"]'); attempt += 1) await new Promise((resolve) => setTimeout(resolve, 0));

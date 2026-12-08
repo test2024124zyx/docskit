@@ -32,7 +32,7 @@ const SKILL_ARCHIVE_PATH = "docskit-doc-writing.zip";
 const PUBLIC_ROOT_FILES = Object.freeze([SKILL_INSTALL_PATH, SKILL_ARCHIVE_PATH]);
 const STATIC_RESOURCE_PATHS = new Set([
   "/", "/index.html", "/script.js", "/styles.css", "/robots.txt", "/sitemap.xml",
-  "/search-core.js", "/client-search.js", "/client-navigation.js", "/client-api.js",
+  "/search-core.js", "/code-block-core.js", "/client-search.js", "/client-navigation.js", "/client-api.js",
   "/client-api-renderer.js", "/client-api-snippets.js", "/client-api-view.js", "/document-view.js",
   ...PUBLIC_ROOT_FILES.map((relativePath) => `/${relativePath}`)
 ]);

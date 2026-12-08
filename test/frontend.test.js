@@ -83,6 +83,8 @@ async function mountFrontend({ config, tree, documents, defaultPath, documentDat
     disconnect() {}
   };
   window.fetch = fetchStub;
+  // 文档代码块与 API 请求示例共享的浏览器核心模块。
+  window.DocsKitCodeBlockCore = require("../code-block-core");
   replaceGlobal("window", window, previous);
   replaceGlobal("document", window.document, previous);
   replaceGlobal("navigator", window.navigator, previous);
