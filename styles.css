@@ -32,8 +32,12 @@
   --topbar-height: 68px;
   --sidebar-width: 260px;
   --toc-width: 210px;
-  --reading-width: 50rem;
-  --content-width: 70rem;
+  /* 正文阅读行宽：段落、标题、列表等文本块的最大宽度，保证中文行宽舒适 */
+  --reading-width: 56rem;
+  /* 普通文档内容容器宽度：为代码块、表格、图表留出比正文更宽的展示空间 */
+  --content-width: 64rem;
+  /* API 参考页内容容器宽度：参数表与请求示例需要更宽的版面 */
+  --api-content-width: 70rem;
   --space-page: clamp(24px, 3vw, 48px);
   color-scheme: light;
 }
@@ -150,8 +154,8 @@ svg:where(:not(.api-reference *)) { display: block; fill: none; stroke: currentC
 .status-dot { width: 6px; height: 6px; background: var(--accent); border-radius: 50%; box-shadow: 0 0 0 3px var(--accent-soft); }
 
 .main-content { grid-column: 2; min-width: 0; }
-.content-wrap { width: 100%; max-width: calc(var(--reading-width) + 2 * var(--space-page)); min-width: 0; margin: 0 auto; padding: 30px var(--space-page) 56px; }
-.content-wrap:has(.api-reference) { max-width: calc(var(--content-width) + 2 * var(--space-page)); }
+.content-wrap { width: 100%; max-width: calc(var(--content-width) + 2 * var(--space-page)); min-width: 0; margin: 0 auto; padding: 30px var(--space-page) 56px; }
+.content-wrap:has(.api-reference) { max-width: calc(var(--api-content-width) + 2 * var(--space-page)); }
 .breadcrumb { display: flex; flex-wrap: wrap; align-items: center; gap: 9px; min-width: 0; margin-bottom: 28px; color: var(--text-muted); font-size: 12px; line-height: 1.6; overflow-wrap: anywhere; }
 .breadcrumb a:hover { color: var(--accent); }
 .breadcrumb span, .breadcrumb strong { min-width: 0; overflow-wrap: anywhere; }
@@ -392,6 +396,8 @@ body[data-theme="dark"] .swatch--ink { color: #fff; }
 .markdown-body h2 { margin: 48px 0 18px; padding-top: 8px; font-size: 26px; font-weight: 700; line-height: 1.4; letter-spacing: -.025em; text-wrap: balance; }
 .markdown-body h3 { margin: 32px 0 16px; font-size: 21px; font-weight: 650; line-height: 1.5; }
 .markdown-body h4, .markdown-body h5, .markdown-body h6 { margin: 24px 0 16px; font-size: 19px; }
+/* 文本流元素与段落共享同一阅读行宽，避免容器放宽后标题、列表和引用与段落左右边界错位 */
+.markdown-body :is(p, ul, ol, blockquote, h1, h2, h3, h4, h5, h6) { max-width: var(--reading-width); }
 .markdown-body p { max-width: var(--reading-width); margin: 0 0 22px; font-size: 16px; line-height: 1.85; overflow-wrap: anywhere; }
 .markdown-body > :first-child { margin-top: 0; }
 .markdown-body p + p { margin-top: 4px; }
