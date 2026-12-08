@@ -18,7 +18,7 @@ function createHarness() {
       <div class="request-url"><h4>Request URL</h4><pre class="microlight">https://docs.test/users</pre></div>
       <button class="btn try-out__btn">Try it out</button>
       <table class="live-responses-table"><tbody><tr><td>
-        <h5>Response headers</h5><pre class="microlight">content-type: application/json</pre>
+        <h5>Response headers</h5><pre class="microlight"><span class="headerline"> content-type: application/json </span><span class="headerline"> x-request-id: 123 </span></pre>
       </td></tr></tbody></table>
     </div>
   </section></main>`, { url: "https://docs.test/", pretendToBeVisual: true });
@@ -65,7 +65,10 @@ test("接口切换器只展示当前接口，并在请求地址旁注入操作�
     assert.ok(tryOut.querySelector("svg"), "Try it out 应显示图标");
     assert.equal(tryOut.getAttribute("aria-label"), "Try it out");
     const headers = container.querySelector(".live-responses-table");
-    assert.ok(headers.querySelector(".code-block.markdown-code .copy-button[data-copy]"), "响应头应统一为代码块");
+    const headerBlock = headers.querySelector(".code-block.markdown-code");
+    assert.ok(headerBlock.querySelector(".copy-button[data-copy]"), "响应头应统一为代码块");
+    assert.equal(headerBlock.querySelectorAll(".markdown-code__line").length, 2, "每个响应头应单独成行");
+    assert.equal(headerBlock.querySelector(".copy-button").dataset.copy, "content-type: application/json\nx-request-id: 123");
     assert.equal(headers.querySelector(".microlight"), null);
     assert.equal(headers.querySelector("h5").hidden, true);
   } finally {

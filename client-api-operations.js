@@ -394,7 +394,12 @@
             heading = previous;
           }
         }
-        pre.replaceWith(createCodeBlock(label, pre.textContent));
+        const headerLines = pre.querySelectorAll(".headerline");
+        // Swagger 用 display:block 的 span 表示每个响应头，textContent 会丢掉元素间换行。
+        const text = headerLines.length
+          ? Array.from(headerLines, (line) => line.textContent.trim()).join("\n")
+          : pre.textContent;
+        pre.replaceWith(createCodeBlock(label, text));
         if (heading) heading.hidden = true;
       }
     }
