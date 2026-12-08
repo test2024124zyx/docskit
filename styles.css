@@ -618,7 +618,10 @@ body[data-theme="dark"] .swatch--ink { color: #fff; }
 .api-result-card__request { margin-bottom: 8px; color: var(--text-soft); font-family: var(--font-code); font-size: 12px; overflow-wrap: anywhere; }
 .api-result-card__truncated { display: block; margin-top: 6px; color: var(--text-muted); font-size: 11px; }
 /* Swagger 响应体与历史详情统一使用文档代码块样式。 */
-.api-history-item__content .code-block { width: 100%; max-width: 100%; min-width: 0; margin: 8px 0 0; }
+/* 抽屉内的深色代码块需要独立绘制层，避免首次打开时背景透出浅色。 */
+.api-history-item__content .code-block { width: 100%; max-width: 100%; min-width: 0; margin: 8px 0 0; background-color: var(--code-bg); transform: translateZ(0); }
+.api-history-item__content .code-header { background: var(--code-bg); }
+.api-history-item__content .markdown-code__pre { background-color: var(--code-bg); }
 .api-reference .live-responses-table .code-block { margin: 8px 0 0; }
 /* 响应表固定列宽，长代码只在代码块内部横向滚动，不撑宽面板或遮挡复制按钮。 */
 .api-reference .responses-table { table-layout: fixed; width: 100%; }

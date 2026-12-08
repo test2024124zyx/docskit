@@ -349,6 +349,8 @@
       renderHistoryList();
       drawer.root.hidden = false;
       drawer.overlay.hidden = false;
+      // 强制一次布局，让抽屉内代码块的深色背景在首帧绘制，避免滚动后才刷新。
+      void drawer.root.offsetHeight;
       drawer.search.focus({ preventScroll: true });
       escapeHandler = (event) => { if (event.key === "Escape") closeDrawer(); };
       document.addEventListener("keydown", escapeHandler);
