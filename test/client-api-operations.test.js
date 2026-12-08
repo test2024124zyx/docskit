@@ -111,3 +111,39 @@ test("localStorage 不可用时保存和读取自动降级", () => {
     window.close();
   }
 });
+
+test("Base URL 输入框保存历史并拒绝白名单外地址", () => {
+  const { window, container } = createHarness();
+  const baseUrlState = { value: "" };
+  const tools = operations.create({
+    window,
+    container,
+    documentPath: "api.md",
+    baseUrlState,
+    defaultBaseUrl: "https://docs.test",
+    allowedOrigins: new Set(["https://docs.test", "https://api.test"])
+  });
+  try {
+    tools.start();
+    const toolbar = container.previousElementSibling;
+    const input = toolbar.querySelector(".api-base-url__input");
+    assert.equal(input.value, "https://docs.test");
+    const pressEnter = () => input.dispatchEvent(new window.KeyboardEvent("keydown", { key: "Enter", bubbles: true }));
+    input.value = "https://api.test/v2/";
+    pressEnter();
+    assert.equal(baseUrlState.value, "https://api.test/v2");
+    assert.equal(window.localStorage.getItem("docskit-api-base-url"), "https://api.test/v2");
+    assert.match(window.localStorage.getItem("docskit-api-base-urls"), /https:\/\/api\.test\/v2/);
+    input.value = "https://evil.test";
+    pressEnter();
+    assert.equal(baseUrlState.value, "https://api.test/v2");
+    assert.match(toolbar.querySelector(".api-base-url__error").textContent, /未在 OpenAPI 合同或代理白名单中声明/);
+    input.value = "";
+    pressEnter();
+    assert.equal(baseUrlState.value, "");
+    assert.equal(window.localStorage.getItem("docskit-api-base-url"), null);
+  } finally {
+    tools.unmount();
+    window.close();
+  }
+});

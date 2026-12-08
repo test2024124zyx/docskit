@@ -253,3 +253,21 @@ test("收到响应后把结果交给记录回调", async (t) => {
   assert.equal(recorded[0].status, 200);
   assert.deepEqual(recorded[0].requestHeaders, [["authorization", "Bearer token"]]);
 });
+
+test("自定义 Base URL 改写请求地址并仍校验来源", async (t) => {
+  const { window } = fixture(t);
+  const calls = [];
+  window.fetch = async (input) => {
+    calls.push(String(input));
+    return { status: 200, statusText: "", headers: new globalThis.Headers(), body: null, url: "", redirected: false, type: "basic" };
+  };
+  const baseUrlState = { value: "" };
+  const spec = { openapi: "3.1.0", info: { title: "T", version: "1" }, servers: [{ url: "https://api.docs.test/v1" }], paths: {} };
+  const config = api.createConfiguration({ spec, connectSources: ["https://api.docs.test", "https://staging.docs.test"] }, { window, baseUrlState });
+  assert.equal(config.defaultBaseUrl, "https://api.docs.test/v1");
+  baseUrlState.value = "https://staging.docs.test/v2";
+  await config.customFetch("https://api.docs.test/v1/users?x=1");
+  assert.equal(calls[0], "https://staging.docs.test/v2/users?x=1");
+  baseUrlState.value = "https://evil.test";
+  await assert.rejects(config.customFetch("https://api.docs.test/v1/users"), /未声明/);
+});

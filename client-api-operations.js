@@ -10,8 +10,52 @@
   const MAX_TOTAL_BYTES = 2 * 1024 * 1024;
   const WAIT_TIMEOUT_MS = 5000;
   const WAIT_INTERVAL_MS = 50;
+  const BASE_URL_STORAGE_KEY = "docskit-api-base-url";
+  const BASE_URL_HISTORY_KEY = "docskit-api-base-urls";
+  const MAX_BASE_URL_HISTORY = 10;
+  let instanceSequence = 0;
   // 凭据类请求头只在当前请求中使用，不写入 localStorage。
   const SENSITIVE_HEADER = /^(?:authorization|cookie|proxy-authorization|x-api-key|x-auth-token)$/i;
+
+  function normalizeBaseUrl(value, window) {
+    if (!value) return "";
+    let parsed;
+    try { parsed = new URL(value, window.location.href); } catch { return ""; }
+    if (!/^https?:$/.test(parsed.protocol) || parsed.username || parsed.password || parsed.search || parsed.hash) return "";
+    return parsed.href.replace(/\/$/, "");
+  }
+
+  function readStoredBaseUrl(window) {
+    const storage = readStorage(window);
+    if (!storage) return "";
+    try { return String(storage.getItem(BASE_URL_STORAGE_KEY) || ""); } catch { return ""; }
+  }
+
+  function persistBaseUrl(window, value) {
+    const storage = readStorage(window);
+    if (!storage) return;
+    try {
+      if (value) storage.setItem(BASE_URL_STORAGE_KEY, value);
+      else storage.removeItem(BASE_URL_STORAGE_KEY);
+    } catch { /* 忽略配额或访问异常 */ }
+  }
+
+  function readBaseUrlHistory(window) {
+    const storage = readStorage(window);
+    if (!storage) return [];
+    try {
+      const parsed = JSON.parse(storage.getItem(BASE_URL_HISTORY_KEY) || "[]");
+      return Array.isArray(parsed) ? parsed.filter((item) => typeof item === "string" && item) : [];
+    } catch { return []; }
+  }
+
+  function addBaseUrlHistory(window, value) {
+    const storage = readStorage(window);
+    if (!storage) return [];
+    const history = [value, ...readBaseUrlHistory(window).filter((item) => item !== value)].slice(0, MAX_BASE_URL_HISTORY);
+    try { storage.setItem(BASE_URL_HISTORY_KEY, JSON.stringify(history)); } catch { /* 忽略配额或访问异常 */ }
+    return history;
+  }
 
   function storageKey(documentPath, method, pathname) {
     return `${RESULT_PREFIX}${documentPath || ""}:${String(method || "GET").toUpperCase()}:${pathname || ""}`;
@@ -121,9 +165,13 @@
     });
   }
 
-  function create({ window, container, documentPath }) {
+  function create({ window, container, documentPath, baseUrlState, defaultBaseUrl, allowedOrigins }) {
     // 浏览器与 JSDOM 测试都通过传入的 window 访问文档对象。
     const document = window.document;
+    const baseState = baseUrlState || { value: "" };
+    const origins = allowedOrigins instanceof Set ? allowedOrigins : new Set([window.location.origin]);
+    const fallbackBase = defaultBaseUrl || window.location.origin;
+    const instanceId = ++instanceSequence;
     let switcher = null;
     let card = null;
     let operations = [];
@@ -196,6 +244,86 @@
       renderCard();
     }
 
+    // Base URL 输入框记住上次配置和最近使用的地址，实际目标仍需通过白名单校验。
+    function buildBaseUrl() {
+      const wrap = document.createElement("div");
+      wrap.className = "api-base-url";
+      const label = document.createElement("label");
+      label.className = "api-base-url__label";
+      const caption = document.createElement("span");
+      caption.textContent = "Base URL";
+      const input = document.createElement("input");
+      input.type = "url";
+      input.className = "api-base-url__input";
+      input.setAttribute("aria-label", "调试 Base URL");
+      input.setAttribute("list", `docskit-api-base-urls-${instanceId}`);
+      const list = document.createElement("datalist");
+      list.id = `docskit-api-base-urls-${instanceId}`;
+      const apply = document.createElement("button");
+      apply.type = "button";
+      apply.className = "api-base-url__apply";
+      apply.textContent = "应用";
+      const error = document.createElement("span");
+      error.className = "api-base-url__error";
+      error.setAttribute("role", "alert");
+
+      // 上次保存的地址可能因合同变化不再被允许，初始化时静默回退到合同默认。
+      const saved = normalizeBaseUrl(readStoredBaseUrl(window), window);
+      if (saved && origins.has(new URL(saved).origin)) baseState.value = saved;
+      else baseState.value = "";
+      input.value = baseState.value || fallbackBase;
+
+      const renderHistory = () => {
+        const values = [baseState.value, ...readBaseUrlHistory(window)].filter(Boolean);
+        list.replaceChildren();
+        for (const value of [...new Set(values)].slice(0, MAX_BASE_URL_HISTORY)) {
+          const option = document.createElement("option");
+          option.value = value;
+          list.append(option);
+        }
+      };
+
+      const showError = (message) => {
+        error.textContent = message;
+        input.setAttribute("aria-invalid", "true");
+      };
+
+      const applyBaseUrl = () => {
+        error.textContent = "";
+        input.removeAttribute("aria-invalid");
+        const raw = input.value.trim();
+        if (!raw) {
+          baseState.value = "";
+          persistBaseUrl(window, "");
+          renderHistory();
+          return;
+        }
+        const normalized = normalizeBaseUrl(raw, window);
+        if (!normalized) {
+          showError("请输入不含凭据、查询和锚点的 HTTP(S) 地址");
+          return;
+        }
+        if (!origins.has(new URL(normalized).origin)) {
+          showError("该地址未在 OpenAPI 合同或代理白名单中声明");
+          return;
+        }
+        baseState.value = normalized;
+        persistBaseUrl(window, normalized);
+        addBaseUrlHistory(window, normalized);
+        input.value = normalized;
+        renderHistory();
+      };
+
+      input.addEventListener("keydown", (event) => {
+        if (event.key === "Enter") { event.preventDefault(); applyBaseUrl(); }
+      });
+      apply.addEventListener("click", applyBaseUrl);
+      label.append(caption, input, list);
+      wrap.append(label, apply, error);
+      renderHistory();
+      return wrap;
+    }
+
     function build(rows) {
       operations = rows;
       switcher = document.createElement("div");
@@ -215,7 +343,7 @@
       }
       select.addEventListener("change", () => applySelection(select.value));
       label.append(caption, select);
-      switcher.append(label);
+      switcher.append(label, buildBaseUrl());
       container.parentNode.insertBefore(switcher, container);
 
       card = document.createElement("section");

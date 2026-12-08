@@ -31,6 +31,36 @@
     return window.btoa(binary).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
   }
 
+  // 合同第一个服务器作为默认 Base URL，变量使用默认值，相对地址基于当前页面解析。
+  function serverBaseUrl(spec, window) {
+    const server = Array.isArray(spec?.servers) ? spec.servers[0] : null;
+    const variables = server?.variables && typeof server.variables === "object" ? server.variables : {};
+    const raw = server && typeof server.url === "string" ? server.url : "/";
+    const resolved = raw.replace(/\{([^{}]+)\}/g, (match, name) => {
+      const variable = variables[name];
+      return variable && typeof variable.default === "string" ? variable.default : match;
+    });
+    try { return new URL(resolved, window.location.href).href.replace(/\/$/, ""); }
+    catch { return window.location.origin; }
+  }
+
+  // 用户 Base URL 只替换合同服务器的来源和路径前缀，保留接口自身的相对路径。
+  function rewriteBaseUrl(url, defaultBase, base) {
+    let parsedBase;
+    try { parsedBase = new URL(base); } catch { return url; }
+    if (!/^https?:$/.test(parsedBase.protocol) || parsedBase.username || parsedBase.password || parsedBase.search || parsedBase.hash) return url;
+    const basePath = parsedBase.pathname.replace(/\/$/, "");
+    let defaultPath = "";
+    try { defaultPath = new URL(defaultBase).pathname.replace(/\/$/, ""); } catch { /* 使用完整路径 */ }
+    const targetPath = url.pathname + url.search;
+    let relative = targetPath;
+    if (defaultPath && (targetPath === defaultPath || targetPath.startsWith(`${defaultPath}/`))) {
+      relative = targetPath.slice(defaultPath.length) || "/";
+    }
+    try { return new URL(`${basePath}${relative}`, parsedBase.origin); }
+    catch { return url; }
+  }
+
   // 代理请求把目标方法、头和原始字节发给同源 /api/proxy；浏览器不再受目标 API 的 CORS 限制。
   async function createProxyRequest(window, targetUrl, init, input, requestLike) {
     const HeadersClass = window.Headers || globalThis.Headers;
@@ -73,12 +103,15 @@
     const window = options.window || globalThis.window;
     const controllers = options.controllers || new Set();
     const allowedOrigins = new Set([window.location.origin, ...(reference.connectSources || []), ...(options.proxy?.allow || [])]);
+    const defaultBaseUrl = serverBaseUrl(reference.spec, window);
     const sourceUrl = new URL(window.location.href);
     sourceUrl.hash = "";
     const configuration = {
       // 保留原始示例语义，URL 仅提供相对服务器及引用的基址，合同直接从内存传入。
       spec: JSON.parse(JSON.stringify(reference.spec)),
       url: sourceUrl.href,
+      defaultBaseUrl,
+      allowedOrigins,
       layout: "BaseLayout",
       deepLinking: false,
       queryConfigEnabled: false,
@@ -113,7 +146,10 @@
       async customFetch(input, init = {}) {
         if (options.isActive && !options.isActive()) throw new Error("调试页面已关闭，请重新打开后发送请求。");
         const requestLike = typeof input?.url === "string";
-        const url = new URL(requestLike ? input.url : String(input), window.location.href);
+        let url = new URL(requestLike ? input.url : String(input), window.location.href);
+        // 用户配置的 Base URL 在发送前改写目标，之后仍按白名单校验最终来源。
+        const activeBase = options.baseUrlState?.value;
+        if (activeBase) url = rewriteBaseUrl(url, defaultBaseUrl, activeBase);
         if (!/^https?:$/.test(url.protocol)) throw new Error("在线调试仅支持 HTTP 和 HTTPS 地址。");
         if (url.username || url.password) throw new Error("请在认证面板填写凭据，地址中不能包含用户名或密码。");
         if (!allowedOrigins.has(url.origin)) throw new Error("此 API 来源未声明，请先在 OpenAPI 的 servers 或 OAuth2 tokenUrl/refreshUrl 中配置并重新发布文档。");
@@ -163,7 +199,8 @@
           } catch { /* 记录失败不影响调试结果展示 */ }
         };
         try {
-          let fetchInput = input;
+          // 字符串地址使用改写后的绝对 URL；Request 对象保留其方法与请求体。
+          let fetchInput = requestLike ? input : url.href;
           let fetchInit = { ...init, signal: controller.signal, credentials: "omit", redirect: "error" };
           if (useProxy) {
             const proxied = await createProxyRequest(window, url, init, input, requestLike);
@@ -298,8 +335,8 @@
   async function mount(container, reference, options = {}) {
     unmount();
     const window = container.ownerDocument.defaultView;
-    const tools = operations?.create ? operations.create({ window, container, documentPath: options.documentPath || "" }) : null;
-    const context = { container, theme: options.theme, controllers: new Set(), renderer: null, tools, originalDarkMode: window.document.documentElement.classList.contains("dark-mode") };
+    const baseUrlState = { value: "" };
+    const context = { container, theme: options.theme, controllers: new Set(), renderer: null, tools: null, baseUrlState, originalDarkMode: window.document.documentElement.classList.contains("dark-mode") };
     active = context;
     container.setAttribute("aria-busy", "true");
     container.textContent = "正在加载 API 文档与在线调试…";
@@ -308,22 +345,26 @@
       // 用户已经导航离开时，不让迟到的脚本重新挂载旧文档。
       if (active !== context) return;
       container.replaceChildren();
-      context.configuration = createConfiguration(reference, {
-        ...options,
+      const configurationOptions = { ...options, window, controllers: context.controllers, isActive: () => active === context, baseUrlState };
+      context.configuration = createConfiguration(reference, configurationOptions);
+      context.tools = operations?.create ? operations.create({
         window,
-        controllers: context.controllers,
-        isActive: () => active === context,
-        recordResponse: tools ? (payload) => tools.recordResponse(payload) : undefined
-      });
+        container,
+        documentPath: options.documentPath || "",
+        baseUrlState,
+        defaultBaseUrl: context.configuration.defaultBaseUrl,
+        allowedOrigins: context.configuration.allowedOrigins
+      }) : null;
+      configurationOptions.recordResponse = context.tools ? (payload) => context.tools.recordResponse(payload) : undefined;
       context.renderer = renderer.create({ window, base: options.base || "" });
       context.instance = SwaggerUI({ ...context.configuration, domNode: container, plugins: [...context.configuration.plugins, context.renderer.plugin] });
       await context.renderer.mount();
       if (active !== context) return;
-      tools?.start();
+      context.tools?.start();
       syncThemeClasses(context);
     } catch (error) {
       if (active !== context) return;
-      tools?.unmount();
+      context.tools?.unmount();
       context.renderer?.unmount();
       container.replaceChildren();
       const message = window.document.createElement("p");
