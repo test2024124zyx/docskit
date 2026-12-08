@@ -9,7 +9,7 @@ icon: code-2
 
 DocsKit 支持 OpenAPI 3.0 和 3.1 的 JSON、YAML 文件。在 Markdown 的 front matter 中设置 `openapi`，页面会保留作者编写的说明，并展示接口参数、认证及多语言代码示例。在线调试只保留实际请求结果，不重复展示合同中的响应定义，底部模型目录也不会展示。读者可以打开请求面板，填写参数后主动发送请求。
 
-在线面板使用本地 Swagger UI，接口默认全部展开。一个文档包含多个接口时，通过面板顶部的接口选择器切换，调试结果按接口保存在浏览器 localStorage 中，刷新后可查看最近一次响应。点击 `Try it out` 编辑参数，再点击 `Execute` 发送请求；响应区会显示耗时、状态码、响应头和正文，以及本次请求的 cURL、JavaScript、Python 示例。JavaScript 示例使用 Node.js 内置 `fetch`，可保存为 `.mjs` 运行；Python 示例需要 `requests`。上传文件时，示例使用所选文件名，运行前应把对应文件放在脚本工作目录。
+在线面板使用本地 Swagger UI，接口默认全部展开。一个文档包含多个接口时，通过面板顶部的接口选择器切换。每次调试请求都会记录到浏览器 localStorage，点击请求地址右侧的历史图标可打开抽屉，按 URL 模糊搜索并查看历史响应。点击 `Try it out` 编辑参数，再点击 `Execute` 发送请求；响应区会显示耗时、状态码、响应头和正文，以及本次请求的 cURL、JavaScript、Python 示例。JavaScript 示例使用 Node.js 内置 `fetch`，可保存为 `.mjs` 运行；Python 示例需要 `requests`。上传文件时，示例使用所选文件名，运行前应把对应文件放在脚本工作目录。
 
 ## 绑定合同
 

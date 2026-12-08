@@ -1,21 +1,32 @@
-/* API 接口切换与调试结果持久化；localStorage 不可用时自动降级为仅当前会话。 */
+/* API 接口切换、Base URL 与调试历史抽屉；localStorage 不可用时自动降级。 */
 (function (root, factory) {
   if (typeof module === "object" && module.exports) module.exports = factory();
   else root.DocsKitApiOperations = factory();
 })(typeof window === "undefined" ? globalThis : window, function () {
   "use strict";
 
-  const RESULT_PREFIX = "docskit-api-result:";
   const MAX_BODY_CHARS = 256 * 1024;
   const MAX_TOTAL_BYTES = 2 * 1024 * 1024;
+  const MAX_HISTORY_ENTRIES = 50;
   const WAIT_TIMEOUT_MS = 5000;
   const WAIT_INTERVAL_MS = 50;
   const BASE_URL_STORAGE_KEY = "docskit-api-base-url";
   const BASE_URL_HISTORY_KEY = "docskit-api-base-urls";
+  const HISTORY_STORAGE_KEY = "docskit-api-history";
   const MAX_BASE_URL_HISTORY = 10;
   let instanceSequence = 0;
   // 凭据类请求头只在当前请求中使用，不写入 localStorage。
   const SENSITIVE_HEADER = /^(?:authorization|cookie|proxy-authorization|x-api-key|x-auth-token)$/i;
+  const HISTORY_ICON = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 12a9 9 0 1 0 3-6.7L3 8.5M3 3v5.5h5.5M12 7v5l3 2"/></svg>';
+  const COPY_ICON = '<svg viewBox="0 0 24 24" aria-hidden="true"><rect x="8" y="8" width="11" height="11" rx="1.5" /><path d="M5 16V5a1 1 0 0 1 1-1h11" /></svg>';
+
+  function readStorage(window) {
+    try { return window.localStorage || null; } catch { return null; }
+  }
+
+  function parseStored(value) {
+    try { return JSON.parse(value); } catch { return null; }
+  }
 
   function normalizeBaseUrl(value, window) {
     if (!value) return "";
@@ -57,62 +68,40 @@
     return history;
   }
 
-  function storageKey(documentPath, method, pathname) {
-    return `${RESULT_PREFIX}${documentPath || ""}:${String(method || "GET").toUpperCase()}:${pathname || ""}`;
-  }
-
-  function readStorage(window) {
-    try { return window.localStorage || null; } catch { return null; }
-  }
-
-  function parseStored(value) {
-    try { return JSON.parse(value); } catch { return null; }
-  }
-
-  // 按保存时间清理最旧记录，避免多个接口的响应体占满 localStorage。
-  function pruneResults(storage) {
-    try {
-      const entries = [];
-      for (let index = 0; index < storage.length; index += 1) {
-        const key = storage.key(index);
-        if (!key || !key.startsWith(RESULT_PREFIX)) continue;
-        const value = storage.getItem(key) || "";
-        entries.push({ key, size: key.length + value.length, savedAt: Number(parseStored(value)?.savedAt) || 0 });
-      }
-      let total = entries.reduce((sum, entry) => sum + entry.size, 0);
-      if (total <= MAX_TOTAL_BYTES) return;
-      entries.sort((first, second) => first.savedAt - second.savedAt);
-      for (const entry of entries) {
-        if (total <= MAX_TOTAL_BYTES) break;
-        storage.removeItem(entry.key);
-        total -= entry.size;
-      }
-    } catch { /* 配额或访问异常时保留现有记录 */ }
-  }
-
-  function saveResult(window, documentPath, method, pathname, result) {
+  function readHistory(window) {
     const storage = readStorage(window);
-    if (!storage) return false;
+    if (!storage) return [];
     try {
-      pruneResults(storage);
-      storage.setItem(storageKey(documentPath, method, pathname), JSON.stringify(result));
-      return true;
-    } catch { return false; }
+      const parsed = JSON.parse(storage.getItem(HISTORY_STORAGE_KEY) || "[]");
+      return Array.isArray(parsed) ? parsed.filter((entry) => entry && typeof entry.url === "string") : [];
+    } catch { return []; }
   }
 
-  function loadResult(window, documentPath, method, pathname) {
-    const storage = readStorage(window);
-    if (!storage) return null;
-    try {
-      const value = storage.getItem(storageKey(documentPath, method, pathname));
-      return value ? parseStored(value) : null;
-    } catch { return null; }
-  }
-
-  function clearResult(window, documentPath, method, pathname) {
+  function writeHistory(window, entries) {
     const storage = readStorage(window);
     if (!storage) return;
-    try { storage.removeItem(storageKey(documentPath, method, pathname)); } catch { /* 忽略访问异常 */ }
+    try { storage.setItem(HISTORY_STORAGE_KEY, JSON.stringify(entries)); return; } catch { /* 配额不足时丢弃最旧记录 */ }
+    const trimmed = [...entries];
+    while (trimmed.length) {
+      trimmed.pop();
+      try { storage.setItem(HISTORY_STORAGE_KEY, JSON.stringify(trimmed)); return; } catch { /* 继续收缩 */ }
+    }
+    try { storage.removeItem(HISTORY_STORAGE_KEY); } catch { /* 忽略访问异常 */ }
+  }
+
+  function addHistory(window, record) {
+    // 最新记录在前；按条数和总字节双重限制，避免历史占满 localStorage。
+    const entries = [record, ...readHistory(window)].slice(0, MAX_HISTORY_ENTRIES);
+    let total = entries.reduce((sum, entry) => sum + JSON.stringify(entry).length, 0);
+    while (entries.length > 1 && total > MAX_TOTAL_BYTES) total -= JSON.stringify(entries.pop()).length;
+    writeHistory(window, entries);
+    return entries;
+  }
+
+  function clearHistory(window) {
+    const storage = readStorage(window);
+    if (!storage) return;
+    try { storage.removeItem(HISTORY_STORAGE_KEY); } catch { /* 忽略访问异常 */ }
   }
 
   // 响应体可能很大，只读取保存上限内的文本，并及时取消多余的流。
@@ -145,26 +134,42 @@
 
   async function recordResponse(window, options) {
     const { documentPath, method, url, status, statusText, headers, requestHeaders, response, durationMs } = options;
-    let pathname = "";
-    try { pathname = new URL(url, window.location.href).pathname; } catch { pathname = String(url || ""); }
+    let parsedUrl;
+    try { parsedUrl = new URL(url, window.location.href); } catch { parsedUrl = null; }
     const clone = typeof response?.clone === "function" ? response.clone() : null;
-    if (!clone) return;
+    if (!clone) return null;
     const { text, truncated } = await readLimitedText(clone, MAX_BODY_CHARS);
     const headerEntries = [];
     if (headers?.forEach) headers.forEach((value, name) => headerEntries.push([name, value]));
     const requestEntries = Array.isArray(requestHeaders) ? requestHeaders.filter(([name]) => !SENSITIVE_HEADER.test(String(name))) : [];
-    saveResult(window, documentPath, method, pathname, {
+    const record = {
+      documentPath: documentPath || "",
+      method: String(method || "GET").toUpperCase(),
+      url: parsedUrl ? parsedUrl.href : String(url || ""),
+      path: parsedUrl ? parsedUrl.pathname + parsedUrl.search : String(url || ""),
       status: Number(status) || 0,
       statusText: String(statusText || ""),
-      method: String(method || "GET").toUpperCase(),
-      url: String(url || ""),
       durationMs: Math.max(0, Math.round(Number(durationMs) || 0)),
       savedAt: Date.now(),
       requestHeaders: requestEntries,
       headers: headerEntries.filter(([name]) => !/^set-cookie$/i.test(name)),
       body: text,
       truncated
-    });
+    };
+    addHistory(window, record);
+    return record;
+  }
+
+  function formatHeaders(headers) {
+    return (headers || []).map(([name, value]) => `${name}: ${value}`).join("\n") || "无";
+  }
+
+  // 响应体是 JSON 时按缩进展示；无法解析或非 JSON 内容保持原文。
+  function formatBody(record) {
+    const text = String(record.body || "");
+    const contentType = (record.headers || []).find(([name]) => /^content-type$/i.test(name))?.[1] || "";
+    if (!/json/i.test(contentType) && !/^\s*[\[{]/.test(text)) return text;
+    try { return JSON.stringify(JSON.parse(text), null, 2); } catch { return text; }
   }
 
   function create({ window, container, toolbarHost, documentPath, baseUrlState, defaultBaseUrl, allowedOrigins }) {
@@ -175,10 +180,13 @@
     const fallbackBase = defaultBaseUrl || window.location.origin;
     const instanceId = ++instanceSequence;
     let switcher = null;
-    let card = null;
     let operations = [];
     let selected = "";
     let timer = null;
+    let observer = null;
+    let drawer = null;
+    let drawerTrigger = null;
+    let escapeHandler = null;
 
     function operationRows() {
       return Array.from(container.querySelectorAll(".opblock")).map((block) => {
@@ -188,81 +196,6 @@
       }).filter(Boolean);
     }
 
-    function currentOperation() {
-      return operations.find((operation) => operation.key === selected) || null;
-    }
-
-    function formatHeaders(headers) {
-      return (headers || []).map(([name, value]) => `${name}: ${value}`).join("\n") || "无";
-    }
-
-    // 响应体是 JSON 时按缩进展示；无法解析或非 JSON 内容保持原文。
-    function formatBody(result) {
-      const text = String(result.body || "");
-      const contentType = (result.headers || []).find(([name]) => /^content-type$/i.test(name))?.[1] || "";
-      if (!/json/i.test(contentType) && !/^\s*[\[{]/.test(text)) return text;
-      try { return JSON.stringify(JSON.parse(text), null, 2); } catch { return text; }
-    }
-
-    function renderCard() {
-      if (!card) return;
-      const operation = currentOperation();
-      const result = operation ? loadResult(window, documentPath, operation.method, operation.path) : null;
-      const wasOpen = card.open === true;
-      card.replaceChildren();
-      if (!result) { card.hidden = true; return; }
-      card.hidden = false;
-
-      const summary = document.createElement("summary");
-      summary.className = "api-result-card__summary";
-      const title = document.createElement("strong");
-      title.textContent = "上次调试结果";
-      const meta = document.createElement("span");
-      meta.className = "api-result-card__meta";
-      const savedAt = new Date(Number(result.savedAt) || Date.now());
-      meta.textContent = `${result.status} ${result.statusText || ""} · ${result.durationMs} ms · ${savedAt.toLocaleString("zh-CN")}`;
-      summary.append(title, meta);
-
-      const content = document.createElement("div");
-      content.className = "api-result-card__content";
-      let requestPath = operation?.path || "";
-      try {
-        if (result.url) {
-          const parsed = new URL(result.url, window.location.href);
-          requestPath = parsed.pathname + parsed.search;
-        }
-      } catch { /* 保留合同路径 */ }
-      const requestLine = document.createElement("div");
-      requestLine.className = "api-result-card__request";
-      requestLine.textContent = `请求：${result.method || "GET"} ${requestPath}`.trim();
-      const requestHeaders = document.createElement("pre");
-      requestHeaders.className = "api-result-card__headers";
-      requestHeaders.textContent = `请求头\n${formatHeaders(result.requestHeaders)}`;
-      const responseHeaders = document.createElement("pre");
-      responseHeaders.className = "api-result-card__headers";
-      responseHeaders.textContent = `响应头\n${formatHeaders(result.headers)}`;
-      const body = document.createElement("pre");
-      body.className = "api-result-card__body";
-      body.textContent = formatBody(result);
-      const clear = document.createElement("button");
-      clear.type = "button";
-      clear.className = "api-result-card__clear";
-      clear.textContent = "清除";
-      clear.addEventListener("click", () => {
-        if (operation) clearResult(window, documentPath, operation.method, operation.path);
-        renderCard();
-      });
-      content.append(requestLine, requestHeaders, responseHeaders, body, clear);
-      if (result.truncated) {
-        const note = document.createElement("span");
-        note.className = "api-result-card__truncated";
-        note.textContent = "（响应体过大，仅保存前 256 KB）";
-        content.append(note);
-      }
-      card.append(summary, content);
-      card.open = wasOpen;
-    }
-
     function applySelection(key) {
       selected = key;
       for (const operation of operations) operation.block.hidden = operation.key !== key;
@@ -270,7 +203,168 @@
       container.querySelectorAll(".opblock-tag-section").forEach((section) => {
         section.hidden = !Array.from(section.querySelectorAll(".opblock")).some((block) => !block.hidden);
       });
-      renderCard();
+    }
+
+    function closeDrawer() {
+      if (!drawer) return;
+      drawer.root.hidden = true;
+      drawer.overlay.hidden = true;
+      if (escapeHandler) { document.removeEventListener("keydown", escapeHandler); escapeHandler = null; }
+      drawerTrigger?.focus({ preventScroll: true });
+      drawerTrigger = null;
+    }
+
+    function renderHistoryList() {
+      if (!drawer) return;
+      const query = drawer.search.value.trim().toLocaleLowerCase();
+      const entries = readHistory(window).filter((entry) => {
+        if (!query) return true;
+        return `${entry.method} ${entry.url} ${entry.status}`.toLocaleLowerCase().includes(query);
+      });
+      drawer.list.replaceChildren();
+      if (!entries.length) {
+        const empty = document.createElement("p");
+        empty.className = "api-history-drawer__empty";
+        empty.textContent = query ? "没有匹配的请求地址" : "还没有调试历史";
+        drawer.list.append(empty);
+        return;
+      }
+      for (const entry of entries) {
+        const item = document.createElement("details");
+        item.className = "api-history-item";
+        const summary = document.createElement("summary");
+        summary.className = "api-history-item__summary";
+        const method = document.createElement("span");
+        method.className = "api-history-item__method";
+        method.textContent = entry.method;
+        const path = document.createElement("span");
+        path.className = "api-history-item__url";
+        path.textContent = entry.path || entry.url;
+        path.title = entry.url;
+        const status = document.createElement("span");
+        status.className = "api-history-item__status";
+        status.textContent = String(entry.status || "");
+        const time = document.createElement("time");
+        time.className = "api-history-item__time";
+        time.textContent = new Date(Number(entry.savedAt) || Date.now()).toLocaleString("zh-CN");
+        summary.append(method, path, status, time);
+        const content = document.createElement("div");
+        content.className = "api-history-item__content";
+        const request = document.createElement("div");
+        request.className = "api-result-card__request";
+        request.textContent = `请求：${entry.method} ${entry.url}`;
+        const requestHeaders = document.createElement("pre");
+        requestHeaders.className = "api-result-card__headers";
+        requestHeaders.textContent = `请求头\n${formatHeaders(entry.requestHeaders)}`;
+        const responseHeaders = document.createElement("pre");
+        responseHeaders.className = "api-result-card__headers";
+        responseHeaders.textContent = `响应头\n${formatHeaders(entry.headers)}`;
+        const body = document.createElement("pre");
+        body.className = "api-result-card__body";
+        body.textContent = formatBody(entry);
+        content.append(request, requestHeaders, responseHeaders, body);
+        if (entry.truncated) {
+          const note = document.createElement("span");
+          note.className = "api-result-card__truncated";
+          note.textContent = "（响应体过大，仅保存前 256 KB）";
+          content.append(note);
+        }
+        item.append(summary, content);
+        drawer.list.append(item);
+      }
+    }
+
+    function ensureDrawer() {
+      if (drawer) return drawer;
+      const overlay = document.createElement("div");
+      overlay.className = "api-history-overlay";
+      overlay.hidden = true;
+      overlay.addEventListener("click", closeDrawer);
+
+      const root = document.createElement("aside");
+      root.className = "api-history-drawer";
+      root.id = `docskit-api-history-${instanceId}`;
+      root.setAttribute("role", "dialog");
+      root.setAttribute("aria-modal", "true");
+      root.setAttribute("aria-label", "调试历史");
+      root.hidden = true;
+
+      const header = document.createElement("div");
+      header.className = "api-history-drawer__header";
+      const title = document.createElement("strong");
+      title.textContent = "调试历史";
+      const clear = document.createElement("button");
+      clear.type = "button";
+      clear.className = "api-history-drawer__clear";
+      clear.textContent = "清空";
+      clear.addEventListener("click", () => { clearHistory(window); drawer.search.value = ""; renderHistoryList(); });
+      const close = document.createElement("button");
+      close.type = "button";
+      close.className = "api-history-drawer__close";
+      close.setAttribute("aria-label", "关闭调试历史");
+      close.textContent = "×";
+      close.addEventListener("click", closeDrawer);
+      header.append(title, clear, close);
+
+      const search = document.createElement("input");
+      search.type = "search";
+      search.className = "api-history-drawer__search";
+      search.placeholder = "搜索请求地址…";
+      search.setAttribute("aria-label", "搜索请求地址");
+      search.addEventListener("input", renderHistoryList);
+
+      const list = document.createElement("div");
+      list.className = "api-history-drawer__list";
+      root.append(header, search, list);
+      document.body.append(overlay, root);
+      drawer = { root, overlay, search, list };
+      return drawer;
+    }
+
+    function openDrawer(trigger) {
+      ensureDrawer();
+      drawerTrigger = trigger || null;
+      renderHistoryList();
+      drawer.root.hidden = false;
+      drawer.overlay.hidden = false;
+      drawer.search.focus({ preventScroll: true });
+      escapeHandler = (event) => { if (event.key === "Escape") closeDrawer(); };
+      document.addEventListener("keydown", escapeHandler);
+    }
+
+    // Request URL 右侧提供复制地址和调试历史入口。
+    function injectRequestUrlActions() {
+      const section = container.querySelector(".request-url");
+      if (!section || section.querySelector(".api-request-url-actions")) return;
+      const title = section.querySelector("h4");
+      const header = document.createElement("div");
+      header.className = "api-request-url-header";
+      const actions = document.createElement("div");
+      actions.className = "api-request-url-actions";
+      const copy = document.createElement("button");
+      copy.type = "button";
+      copy.className = "api-request-url-action";
+      copy.title = "复制请求地址";
+      copy.setAttribute("aria-label", "复制请求地址");
+      copy.innerHTML = COPY_ICON;
+      copy.addEventListener("click", async () => {
+        try {
+          await window.navigator.clipboard.writeText(section.querySelector("pre")?.textContent || "");
+          copy.classList.add("is-copied");
+          window.setTimeout(() => copy.classList.remove("is-copied"), 1200);
+        } catch { /* 剪贴板不可用时保持静默 */ }
+      });
+      const history = document.createElement("button");
+      history.type = "button";
+      history.className = "api-request-url-action";
+      history.title = "调试历史";
+      history.setAttribute("aria-label", "打开调试历史");
+      history.innerHTML = HISTORY_ICON;
+      history.addEventListener("click", () => openDrawer(history));
+      actions.append(copy, history);
+      if (title) header.append(title);
+      header.append(actions);
+      section.insertBefore(header, section.firstChild);
     }
 
     // Base URL 输入框记住上次配置和最近使用的地址，实际目标仍需通过白名单校验。
@@ -312,11 +406,6 @@
         }
       };
 
-      const showError = (message) => {
-        error.textContent = message;
-        input.setAttribute("aria-invalid", "true");
-      };
-
       const applyBaseUrl = () => {
         error.textContent = "";
         input.removeAttribute("aria-invalid");
@@ -329,11 +418,13 @@
         }
         const normalized = normalizeBaseUrl(raw, window);
         if (!normalized) {
-          showError("请输入不含凭据、查询和锚点的 HTTP(S) 地址");
+          error.textContent = "请输入不含凭据、查询和锚点的 HTTP(S) 地址";
+          input.setAttribute("aria-invalid", "true");
           return;
         }
         if (!origins.has(new URL(normalized).origin)) {
-          showError("该地址未在 OpenAPI 合同或代理白名单中声明");
+          error.textContent = "该地址未在 OpenAPI 合同或代理白名单中声明";
+          input.setAttribute("aria-invalid", "true");
           return;
         }
         baseState.value = normalized;
@@ -376,12 +467,6 @@
       if (toolbarHost) toolbarHost.append(switcher);
       else container.parentNode.insertBefore(switcher, container);
 
-      card = document.createElement("details");
-      card.className = "api-result-card";
-      card.hidden = true;
-      if (toolbarHost) toolbarHost.after(card);
-      else container.after(card);
-
       applySelection(operations[0]?.key || "");
       select.value = selected;
     }
@@ -390,9 +475,16 @@
       const started = Date.now();
       const wait = () => {
         const rows = operationRows();
-        if (rows.length) { build(rows); return; }
-        if (Date.now() - started > WAIT_TIMEOUT_MS) return;
-        timer = window.setTimeout(wait, WAIT_INTERVAL_MS);
+        if (!rows.length) {
+          if (Date.now() - started > WAIT_TIMEOUT_MS) return;
+          timer = window.setTimeout(wait, WAIT_INTERVAL_MS);
+          return;
+        }
+        build(rows);
+        // Swagger UI 会在每次执行后重建 Request URL 区块，观察并补充操作入口。
+        observer = new window.MutationObserver(() => injectRequestUrlActions());
+        observer.observe(container, { childList: true, subtree: true });
+        injectRequestUrlActions();
       };
       wait();
     }
@@ -400,10 +492,14 @@
     function unmount() {
       if (timer) window.clearTimeout(timer);
       timer = null;
+      observer?.disconnect();
+      observer = null;
+      closeDrawer();
+      drawer?.root.remove();
+      drawer?.overlay.remove();
+      drawer = null;
       switcher?.remove();
-      card?.remove();
       switcher = null;
-      card = null;
       operations = [];
       selected = "";
     }
@@ -411,13 +507,13 @@
     return {
       start,
       unmount,
-      renderCard,
       recordResponse: async (payload) => {
-        await recordResponse(window, payload);
-        renderCard();
+        const record = await recordResponse(window, payload);
+        if (drawer && !drawer.root.hidden) renderHistoryList();
+        return record;
       }
     };
   }
 
-  return { create, recordResponse, saveResult, loadResult, clearResult, storageKey, MAX_BODY_CHARS };
+  return { create, recordResponse, readHistory, addHistory, clearHistory, HISTORY_STORAGE_KEY, MAX_BODY_CHARS };
 });

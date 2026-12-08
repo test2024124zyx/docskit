@@ -6,76 +6,88 @@ const { JSDOM } = require("jsdom");
 const operations = require("../client-api-operations");
 
 function createHarness() {
-  const dom = new JSDOM(`<main><section class="api-reference" id="api"><div class="opblock-tag-section">
-    <h3 class="opblock-tag">文档</h3>
-    <div class="opblock"><div class="opblock-summary"><span class="opblock-summary-method">GET</span><span class="opblock-summary-path" data-path="/users"></span></div><div class="opblock-body">GET 内容</div></div>
-    <div class="opblock"><div class="opblock-summary"><span class="opblock-summary-method">POST</span><span class="opblock-summary-path" data-path="/users"></span></div><div class="opblock-body">POST 内容</div></div>
-  </div></section></main>`, { url: "https://docs.test/", pretendToBeVisual: true });
-  return { window: dom.window, container: dom.window.document.getElementById("api"), dom };
+  const dom = new JSDOM(`<main><section class="api-reference" id="api">
+    <div class="api-toolbar-host"></div>
+    <div class="api-swagger-host">
+      <div class="opblock-tag-section">
+        <h3 class="opblock-tag">文档</h3>
+        <div class="opblock"><div class="opblock-summary"><span class="opblock-summary-method">GET</span><span class="opblock-summary-path" data-path="/users"></span></div><div class="opblock-body">GET 内容</div></div>
+        <div class="opblock"><div class="opblock-summary"><span class="opblock-summary-method">POST</span><span class="opblock-summary-path" data-path="/users"></span></div><div class="opblock-body">POST 内容</div></div>
+      </div>
+      <div class="request-url"><h4>Request URL</h4><pre>https://docs.test/users</pre></div>
+    </div>
+  </section></main>`, { url: "https://docs.test/", pretendToBeVisual: true });
+  return {
+    window: dom.window,
+    container: dom.window.document.querySelector(".api-swagger-host"),
+    toolbarHost: dom.window.document.querySelector(".api-toolbar-host"),
+    dom
+  };
 }
 
-test("接口切换器只展示当前选中的接口", () => {
-  const { window, container } = createHarness();
-  const tools = operations.create({ window, container, documentPath: "api.md" });
+function createTools(window, container, toolbarHost, overrides = {}) {
+  return operations.create({
+    window,
+    container,
+    toolbarHost,
+    documentPath: "api.md",
+    baseUrlState: { value: "" },
+    defaultBaseUrl: "https://docs.test",
+    allowedOrigins: new Set(["https://docs.test", "https://api.test"]),
+    ...overrides
+  });
+}
+
+test("接口切换器只展示当前接口，并在请求地址旁注入操作图标", () => {
+  const { window, container, toolbarHost } = createHarness();
+  const tools = createTools(window, container, toolbarHost);
   try {
     tools.start();
-    const switcher = container.previousElementSibling;
-    assert.ok(switcher?.classList.contains("api-operation-switcher"));
-    const select = switcher.querySelector("select");
+    const select = toolbarHost.querySelector(".api-operation-switcher__select");
     assert.equal(select.options.length, 2);
     const blocks = Array.from(container.querySelectorAll(".opblock"));
     assert.deepEqual(blocks.map((block) => block.hidden), [false, true]);
     select.value = "POST /users";
     select.dispatchEvent(new window.Event("change", { bubbles: true }));
     assert.deepEqual(blocks.map((block) => block.hidden), [true, false]);
+    const actions = container.querySelector(".api-request-url-actions");
+    assert.ok(actions, "请求地址右侧应注入操作图标");
+    assert.equal(actions.querySelectorAll(".api-request-url-action").length, 2);
   } finally {
     tools.unmount();
-    assert.equal(container.previousElementSibling, null);
-    assert.equal(container.nextElementSibling, null);
     window.close();
   }
 });
 
-test("保存的响应在结果卡片中展示并可按接口切换、清除", () => {
-  const { window, container } = createHarness();
-  operations.saveResult(window, "api.md", "GET", "/users", {
-    status: 200,
-    statusText: "OK",
-    durationMs: 12,
-    savedAt: Date.now(),
-    headers: [["content-type", "application/json"]],
-    body: '{"ok":true}',
-    truncated: false
-  });
-  const tools = operations.create({ window, container, documentPath: "api.md" });
+test("Base URL 输入框保存历史并拒绝白名单外地址", () => {
+  const { window, container, toolbarHost } = createHarness();
+  const baseUrlState = { value: "" };
+  const tools = createTools(window, container, toolbarHost, { baseUrlState });
   try {
     tools.start();
-    const card = container.nextElementSibling;
-    assert.equal(card.hidden, false);
-    assert.equal(card.tagName, "DETAILS");
-    assert.equal(card.open, false);
-    assert.match(card.textContent, /200 OK/);
-    assert.match(card.textContent, /请求：GET \/users/);
-    assert.match(card.textContent, /请求头/);
-    assert.match(card.textContent, /响应头/);
-    assert.match(card.textContent, /"ok": true/);
-    const select = container.previousElementSibling.querySelector("select");
-    select.value = "POST /users";
-    select.dispatchEvent(new window.Event("change", { bubbles: true }));
-    assert.equal(card.hidden, true);
-    select.value = "GET /users";
-    select.dispatchEvent(new window.Event("change", { bubbles: true }));
-    assert.equal(card.hidden, false);
-    card.querySelector(".api-result-card__clear").click();
-    assert.equal(card.hidden, true);
-    assert.equal(operations.loadResult(window, "api.md", "GET", "/users"), null);
+    const input = toolbarHost.querySelector(".api-base-url__input");
+    assert.equal(input.value, "https://docs.test");
+    const pressEnter = () => input.dispatchEvent(new window.KeyboardEvent("keydown", { key: "Enter", bubbles: true }));
+    input.value = "https://api.test/v2/";
+    pressEnter();
+    assert.equal(baseUrlState.value, "https://api.test/v2");
+    assert.equal(window.localStorage.getItem("docskit-api-base-url"), "https://api.test/v2");
+    assert.match(window.localStorage.getItem("docskit-api-base-urls"), /https:\/\/api\.test\/v2/);
+    input.value = "https://evil.test";
+    pressEnter();
+    assert.equal(baseUrlState.value, "https://api.test/v2");
+    assert.match(toolbarHost.querySelector(".api-base-url__error").textContent, /未在 OpenAPI 合同或代理白名单中声明/);
+    input.value = "";
+    pressEnter();
+    assert.equal(baseUrlState.value, "");
+    assert.equal(window.localStorage.getItem("docskit-api-base-url"), null);
   } finally {
     tools.unmount();
     window.close();
   }
 });
 
-test("记录响应时截断超长正文并过滤 Set-Cookie", async () => {
+test("每次请求写入历史，截断超长正文并过滤凭据请求头", async () => {
   const { window } = createHarness();
   try {
     const body = "x".repeat(operations.MAX_BODY_CHARS + 10);
@@ -91,64 +103,70 @@ test("记录响应时截断超长正文并过滤 Set-Cookie", async () => {
       response,
       durationMs: 9
     });
-    const result = operations.loadResult(window, "api.md", "POST", "/users");
-    assert.equal(result.status, 201);
-    assert.equal(result.method, "POST");
-    assert.equal(result.url, "https://api.test/users?x=1");
-    assert.equal(result.body.length, operations.MAX_BODY_CHARS);
-    assert.equal(result.truncated, true);
-    assert.deepEqual(result.headers.map(([name]) => name.toLowerCase()), ["content-type"]);
-    assert.deepEqual(result.requestHeaders, [["Content-Type", "application/json"]]);
-    assert.equal(result.durationMs, 9);
+    const history = operations.readHistory(window);
+    assert.equal(history.length, 1);
+    assert.equal(history[0].path, "/users?x=1");
+    assert.equal(history[0].body.length, operations.MAX_BODY_CHARS);
+    assert.equal(history[0].truncated, true);
+    assert.deepEqual(history[0].headers.map(([name]) => name.toLowerCase()), ["content-type"]);
+    assert.deepEqual(history[0].requestHeaders, [["Content-Type", "application/json"]]);
+
+    await operations.recordResponse(window, {
+      documentPath: "api.md",
+      method: "GET",
+      url: "https://api.test/orders",
+      status: 200,
+      statusText: "OK",
+      headers: new Headers({ "Content-Type": "application/json" }),
+      response: new Response('{"ok":true}', { status: 200, headers: { "Content-Type": "application/json" } }),
+      durationMs: 3
+    });
+    assert.equal(operations.readHistory(window)[0].path, "/orders");
   } finally {
     window.close();
   }
 });
 
-test("localStorage 不可用时保存和读取自动降级", () => {
+test("历史抽屉支持 URL 模糊搜索、清空与关闭", () => {
+  const { window, container, toolbarHost } = createHarness();
+  const tools = createTools(window, container, toolbarHost);
+  try {
+    operations.addHistory(window, { method: "GET", url: "https://api.test/users?q=1", path: "/users?q=1", status: 200, savedAt: Date.now(), requestHeaders: [], headers: [], body: "{}" });
+    operations.addHistory(window, { method: "POST", url: "https://api.test/orders", path: "/orders", status: 201, savedAt: Date.now(), requestHeaders: [], headers: [], body: "" });
+    tools.start();
+    const actions = container.querySelectorAll(".api-request-url-action");
+    actions[1].click();
+    const drawer = window.document.querySelector(".api-history-drawer");
+    assert.equal(drawer.hidden, false);
+    assert.equal(drawer.querySelectorAll(".api-history-item").length, 2);
+    const search = drawer.querySelector(".api-history-drawer__search");
+    search.value = "orders";
+    search.dispatchEvent(new window.Event("input", { bubbles: true }));
+    assert.equal(drawer.querySelectorAll(".api-history-item").length, 1);
+    assert.match(drawer.textContent, /\/orders/);
+    search.value = "missing";
+    search.dispatchEvent(new window.Event("input", { bubbles: true }));
+    assert.match(drawer.textContent, /没有匹配的请求地址/);
+    drawer.querySelector(".api-history-drawer__clear").click();
+    assert.equal(drawer.querySelectorAll(".api-history-item").length, 0);
+    assert.match(drawer.textContent, /还没有调试历史/);
+    drawer.querySelector(".api-history-drawer__close").click();
+    assert.equal(drawer.hidden, true);
+  } finally {
+    tools.unmount();
+    window.close();
+  }
+});
+
+test("localStorage 不可用时历史读写自动降级", () => {
   const { window } = createHarness();
   try {
     Object.defineProperty(window, "localStorage", { configurable: true, get() { throw new Error("denied"); } });
-    assert.equal(operations.saveResult(window, "api.md", "GET", "/users", { status: 200 }), false);
-    assert.equal(operations.loadResult(window, "api.md", "GET", "/users"), null);
-    assert.doesNotThrow(() => operations.clearResult(window, "api.md", "GET", "/users"));
+    assert.deepEqual(operations.readHistory(window), []);
+    assert.doesNotThrow(() => operations.addHistory(window, { method: "GET", url: "https://api.test/", path: "/", status: 200 }));
+    assert.doesNotThrow(() => operations.clearHistory(window));
+    assert.deepEqual(operations.readHistory(window), []);
   } finally {
-    window.close();
-  }
-});
-
-test("Base URL 输入框保存历史并拒绝白名单外地址", () => {
-  const { window, container } = createHarness();
-  const baseUrlState = { value: "" };
-  const tools = operations.create({
-    window,
-    container,
-    documentPath: "api.md",
-    baseUrlState,
-    defaultBaseUrl: "https://docs.test",
-    allowedOrigins: new Set(["https://docs.test", "https://api.test"])
-  });
-  try {
-    tools.start();
-    const toolbar = container.previousElementSibling;
-    const input = toolbar.querySelector(".api-base-url__input");
-    assert.equal(input.value, "https://docs.test");
-    const pressEnter = () => input.dispatchEvent(new window.KeyboardEvent("keydown", { key: "Enter", bubbles: true }));
-    input.value = "https://api.test/v2/";
-    pressEnter();
-    assert.equal(baseUrlState.value, "https://api.test/v2");
-    assert.equal(window.localStorage.getItem("docskit-api-base-url"), "https://api.test/v2");
-    assert.match(window.localStorage.getItem("docskit-api-base-urls"), /https:\/\/api\.test\/v2/);
-    input.value = "https://evil.test";
-    pressEnter();
-    assert.equal(baseUrlState.value, "https://api.test/v2");
-    assert.match(toolbar.querySelector(".api-base-url__error").textContent, /未在 OpenAPI 合同或代理白名单中声明/);
-    input.value = "";
-    pressEnter();
-    assert.equal(baseUrlState.value, "");
-    assert.equal(window.localStorage.getItem("docskit-api-base-url"), null);
-  } finally {
-    tools.unmount();
     window.close();
   }
 });
