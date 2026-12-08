@@ -718,13 +718,6 @@
     observeHeadings();
     renderSeo(documentData);
     if (documentData.apiReference && window.DocsKitApi) {
-      // 代理启用时说明请求转发路径，避免读者误以为浏览器直连目标 API。
-      if (state.config.api?.proxy?.enabled) {
-        const note = document.createElement("p");
-        note.className = "api-proxy-note";
-        note.textContent = "在线请求经文档站代理转发，目标地址必须来自 OpenAPI 合同或站点白名单。";
-        article.querySelector("#doc-page").appendChild(note);
-      }
       const apiContainer = document.createElement("section");
       apiContainer.className = "api-reference";
       // API 组件统一通过受控生命周期挂载，切换文档时释放请求与视图。
