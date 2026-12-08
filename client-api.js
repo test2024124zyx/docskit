@@ -345,11 +345,18 @@
       // 用户已经导航离开时，不让迟到的脚本重新挂载旧文档。
       if (active !== context) return;
       container.replaceChildren();
+      // 工具栏属于调试面板本身，Swagger UI 渲染在独立宿主中避免互相清空。
+      const toolbarHost = window.document.createElement("div");
+      toolbarHost.className = "api-toolbar-host";
+      const swaggerHost = window.document.createElement("div");
+      swaggerHost.className = "api-swagger-host";
+      container.append(toolbarHost, swaggerHost);
       const configurationOptions = { ...options, window, controllers: context.controllers, isActive: () => active === context, baseUrlState };
       context.configuration = createConfiguration(reference, configurationOptions);
       context.tools = operations?.create ? operations.create({
         window,
-        container,
+        container: swaggerHost,
+        toolbarHost,
         documentPath: options.documentPath || "",
         baseUrlState,
         defaultBaseUrl: context.configuration.defaultBaseUrl,
@@ -357,7 +364,7 @@
       }) : null;
       configurationOptions.recordResponse = context.tools ? (payload) => context.tools.recordResponse(payload) : undefined;
       context.renderer = renderer.create({ window, base: options.base || "" });
-      context.instance = SwaggerUI({ ...context.configuration, domNode: container, plugins: [...context.configuration.plugins, context.renderer.plugin] });
+      context.instance = SwaggerUI({ ...context.configuration, domNode: swaggerHost, plugins: [...context.configuration.plugins, context.renderer.plugin] });
       await context.renderer.mount();
       if (active !== context) return;
       context.tools?.start();

@@ -52,10 +52,13 @@ test("保存的响应在结果卡片中展示并可按接口切换、清除", ()
     tools.start();
     const card = container.nextElementSibling;
     assert.equal(card.hidden, false);
+    assert.equal(card.tagName, "DETAILS");
+    assert.equal(card.open, false);
     assert.match(card.textContent, /200 OK/);
-    assert.match(card.textContent, /请求头：/);
-    assert.match(card.textContent, /响应头：content-type: application\/json/);
-    assert.match(card.textContent, /\{"ok":true\}/);
+    assert.match(card.textContent, /请求：GET \/users/);
+    assert.match(card.textContent, /请求头/);
+    assert.match(card.textContent, /响应头/);
+    assert.match(card.textContent, /"ok": true/);
     const select = container.previousElementSibling.querySelector("select");
     select.value = "POST /users";
     select.dispatchEvent(new window.Event("change", { bubbles: true }));
@@ -90,6 +93,8 @@ test("记录响应时截断超长正文并过滤 Set-Cookie", async () => {
     });
     const result = operations.loadResult(window, "api.md", "POST", "/users");
     assert.equal(result.status, 201);
+    assert.equal(result.method, "POST");
+    assert.equal(result.url, "https://api.test/users?x=1");
     assert.equal(result.body.length, operations.MAX_BODY_CHARS);
     assert.equal(result.truncated, true);
     assert.deepEqual(result.headers.map(([name]) => name.toLowerCase()), ["content-type"]);

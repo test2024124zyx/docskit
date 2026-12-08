@@ -156,6 +156,8 @@
     saveResult(window, documentPath, method, pathname, {
       status: Number(status) || 0,
       statusText: String(statusText || ""),
+      method: String(method || "GET").toUpperCase(),
+      url: String(url || ""),
       durationMs: Math.max(0, Math.round(Number(durationMs) || 0)),
       savedAt: Date.now(),
       requestHeaders: requestEntries,
@@ -165,7 +167,7 @@
     });
   }
 
-  function create({ window, container, documentPath, baseUrlState, defaultBaseUrl, allowedOrigins }) {
+  function create({ window, container, toolbarHost, documentPath, baseUrlState, defaultBaseUrl, allowedOrigins }) {
     // 浏览器与 JSDOM 测试都通过传入的 window 访问文档对象。
     const document = window.document;
     const baseState = baseUrlState || { value: "" };
@@ -190,22 +192,58 @@
       return operations.find((operation) => operation.key === selected) || null;
     }
 
+    function formatHeaders(headers) {
+      return (headers || []).map(([name, value]) => `${name}: ${value}`).join("\n") || "无";
+    }
+
+    // 响应体是 JSON 时按缩进展示；无法解析或非 JSON 内容保持原文。
+    function formatBody(result) {
+      const text = String(result.body || "");
+      const contentType = (result.headers || []).find(([name]) => /^content-type$/i.test(name))?.[1] || "";
+      if (!/json/i.test(contentType) && !/^\s*[\[{]/.test(text)) return text;
+      try { return JSON.stringify(JSON.parse(text), null, 2); } catch { return text; }
+    }
+
     function renderCard() {
       if (!card) return;
       const operation = currentOperation();
       const result = operation ? loadResult(window, documentPath, operation.method, operation.path) : null;
+      const wasOpen = card.open === true;
       card.replaceChildren();
       if (!result) { card.hidden = true; return; }
       card.hidden = false;
 
-      const header = document.createElement("div");
-      header.className = "api-result-card__header";
+      const summary = document.createElement("summary");
+      summary.className = "api-result-card__summary";
       const title = document.createElement("strong");
       title.textContent = "上次调试结果";
       const meta = document.createElement("span");
       meta.className = "api-result-card__meta";
       const savedAt = new Date(Number(result.savedAt) || Date.now());
       meta.textContent = `${result.status} ${result.statusText || ""} · ${result.durationMs} ms · ${savedAt.toLocaleString("zh-CN")}`;
+      summary.append(title, meta);
+
+      const content = document.createElement("div");
+      content.className = "api-result-card__content";
+      let requestPath = operation?.path || "";
+      try {
+        if (result.url) {
+          const parsed = new URL(result.url, window.location.href);
+          requestPath = parsed.pathname + parsed.search;
+        }
+      } catch { /* 保留合同路径 */ }
+      const requestLine = document.createElement("div");
+      requestLine.className = "api-result-card__request";
+      requestLine.textContent = `请求：${result.method || "GET"} ${requestPath}`.trim();
+      const requestHeaders = document.createElement("pre");
+      requestHeaders.className = "api-result-card__headers";
+      requestHeaders.textContent = `请求头\n${formatHeaders(result.requestHeaders)}`;
+      const responseHeaders = document.createElement("pre");
+      responseHeaders.className = "api-result-card__headers";
+      responseHeaders.textContent = `响应头\n${formatHeaders(result.headers)}`;
+      const body = document.createElement("pre");
+      body.className = "api-result-card__body";
+      body.textContent = formatBody(result);
       const clear = document.createElement("button");
       clear.type = "button";
       clear.className = "api-result-card__clear";
@@ -214,24 +252,15 @@
         if (operation) clearResult(window, documentPath, operation.method, operation.path);
         renderCard();
       });
-      header.append(title, meta, clear);
-
-      const requestLine = document.createElement("div");
-      requestLine.className = "api-result-card__headers";
-      requestLine.textContent = `请求头：${(result.requestHeaders || []).map(([name, value]) => `${name}: ${value}`).join(" · ") || "无"}`;
-      const responseLine = document.createElement("div");
-      responseLine.className = "api-result-card__headers";
-      responseLine.textContent = `响应头：${(result.headers || []).map(([name, value]) => `${name}: ${value}`).join(" · ") || "无"}`;
-      const body = document.createElement("pre");
-      body.className = "api-result-card__body";
-      body.textContent = String(result.body || "");
-      card.append(header, requestLine, responseLine, body);
+      content.append(requestLine, requestHeaders, responseHeaders, body, clear);
       if (result.truncated) {
         const note = document.createElement("span");
         note.className = "api-result-card__truncated";
         note.textContent = "（响应体过大，仅保存前 256 KB）";
-        card.append(note);
+        content.append(note);
       }
+      card.append(summary, content);
+      card.open = wasOpen;
     }
 
     function applySelection(key) {
@@ -344,12 +373,14 @@
       select.addEventListener("change", () => applySelection(select.value));
       label.append(caption, select);
       switcher.append(label, buildBaseUrl());
-      container.parentNode.insertBefore(switcher, container);
+      if (toolbarHost) toolbarHost.append(switcher);
+      else container.parentNode.insertBefore(switcher, container);
 
-      card = document.createElement("section");
+      card = document.createElement("details");
       card.className = "api-result-card";
       card.hidden = true;
-      container.after(card);
+      if (toolbarHost) toolbarHost.after(card);
+      else container.after(card);
 
       applySelection(operations[0]?.key || "");
       select.value = selected;

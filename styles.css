@@ -583,15 +583,23 @@ body[data-theme="dark"] .swatch--ink { color: #fff; }
 .api-base-url__apply { min-height: 36px; padding: 6px 12px; color: var(--text-soft); font-size: 12px; background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius-sm); cursor: pointer; }
 .api-base-url__apply:hover { color: var(--accent-dark); border-color: var(--accent); }
 .api-base-url__error { flex-basis: 100%; color: var(--coral); font-size: 12px; }
-/* 上次调试结果：保存最近一次实际响应，刷新页面后仍可查看。 */
-.api-result-card { margin-top: 16px; padding: 14px 16px; background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius-sm); }
+/* 调试面板内部工具栏；Swagger UI 渲染在独立宿主中。 */
+.api-toolbar-host { margin-bottom: 16px; }
+.api-swagger-host { min-width: 0; }
+/* 上次调试结果默认折叠，仅占一行摘要，点击展开查看格式化后的详情。 */
+.api-result-card { margin: 0 0 16px; background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius-sm); }
 .api-result-card[hidden] { display: none; }
-.api-result-card__header { display: flex; align-items: center; flex-wrap: wrap; justify-content: space-between; gap: 8px; margin-bottom: 8px; }
-.api-result-card__header strong { font-size: 13px; }
+.api-result-card__summary { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; padding: 10px 14px; cursor: pointer; list-style: none; }
+.api-result-card__summary::-webkit-details-marker { display: none; }
+.api-result-card__summary::before { color: var(--text-muted); content: "▸"; transition: transform var(--motion-fast); }
+.api-result-card[open] .api-result-card__summary::before { transform: rotate(90deg); }
+.api-result-card__summary strong { font-size: 13px; }
 .api-result-card__meta { color: var(--text-muted); font-family: var(--font-code); font-size: 12px; }
-.api-result-card__clear { padding: 4px 8px; color: var(--text-muted); font-size: 12px; background: transparent; border: 1px solid var(--border); border-radius: var(--radius-sm); cursor: pointer; }
+.api-result-card__content { padding: 0 14px 14px; }
+.api-result-card__request { margin-bottom: 8px; color: var(--text-soft); font-family: var(--font-code); font-size: 12px; overflow-wrap: anywhere; }
+.api-result-card__headers { max-height: 120px; margin: 0 0 8px; padding: 8px 10px; overflow: auto; color: var(--text-muted); font-family: var(--font-code); font-size: 11px; line-height: 1.6; white-space: pre-wrap; overflow-wrap: anywhere; background: var(--surface-soft); border-radius: var(--radius-sm); }
+.api-result-card__clear { margin-top: 8px; padding: 4px 8px; color: var(--text-muted); font-size: 12px; background: transparent; border: 1px solid var(--border); border-radius: var(--radius-sm); cursor: pointer; }
 .api-result-card__clear:hover { color: var(--coral); border-color: var(--coral); }
-.api-result-card__headers { margin-bottom: 8px; color: var(--text-muted); font-family: var(--font-code); font-size: 11px; line-height: 1.6; overflow-wrap: anywhere; }
 .api-result-card__body { max-height: 320px; margin: 0; padding: 12px 14px; overflow: auto; color: var(--code-text); font-family: var(--font-code); font-size: 12px; line-height: 1.6; white-space: pre-wrap; overflow-wrap: anywhere; background: var(--code-bg); border: 1px solid var(--code-border); border-radius: var(--radius-sm); }
 .api-result-card__truncated { display: block; margin-top: 6px; color: var(--text-muted); font-size: 11px; }
 /* 响应定义属于接口合同；在线调试只保留实际请求结果，避免与 Server response 重复。
@@ -645,7 +653,8 @@ body[data-theme="dark"] .swatch--ink { color: #fff; }
   .api-base-url { width: 100%; }
   .api-base-url__label { flex-direction: column; align-items: stretch; width: 100%; }
   .api-base-url__input { width: 100%; min-width: 0; }
-  .api-result-card { padding: 12px; }
+  .api-result-card__summary { padding: 10px 12px; }
+  .api-result-card__content { padding: 0 12px 12px; }
   .api-result-card__body { max-height: 240px; }
 }
 
