@@ -588,10 +588,10 @@ body[data-theme="dark"] .swatch--ink { color: #fff; }
 .api-history-summary-action { display: inline-flex; align-items: center; justify-content: center; width: 26px; height: 26px; padding: 0; color: var(--text-muted); background: transparent; border: 1px solid transparent; border-radius: var(--radius-sm); cursor: pointer; transition: color var(--motion-fast), background var(--motion-fast), border-color var(--motion-fast); }
 .api-history-summary-action:hover { color: var(--accent-dark); background: var(--accent-pale); border-color: var(--border); }
 .api-history-summary-action svg { width: 15px; height: 15px; }
-/* Try it out / Cancel 使用图标按钮，保留原有尺寸与状态。 */
-.api-try-out-button { display: inline-flex; align-items: center; justify-content: center; min-width: 42px; padding: 0 10px; }
-.api-try-out-button svg { width: 16px; height: 16px; fill: currentColor; stroke: none; }
-.api-try-out-button.cancel svg { fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; }
+/* Try it out / Cancel 通过 CSS 图标展示，按钮文字保留给屏幕阅读器。 */
+.api-reference .swagger-ui .api-try-out-button { min-width: 42px; padding: 0 10px; font-size: 0 !important; }
+.api-reference .swagger-ui .api-try-out-button::before { content: "▶"; font-size: 14px; line-height: 1; }
+.api-reference .swagger-ui .api-try-out-button.cancel::before { content: "×"; font-size: 18px; font-weight: 400; }
 /* 调试历史抽屉：从右侧滑出，支持按 URL 模糊搜索。 */
 .api-history-overlay { position: fixed; z-index: 1200; inset: 0; background: rgba(16, 23, 34, .32); }
 .api-history-drawer { position: fixed; z-index: 1201; top: 0; right: 0; bottom: 0; display: flex; flex-direction: column; width: min(440px, 100vw); padding: 18px; background: var(--surface); border-left: 1px solid var(--border); box-shadow: var(--shadow); }
@@ -621,6 +621,15 @@ body[data-theme="dark"] .swatch--ink { color: #fff; }
 .api-history-item__content .code-header { background: var(--code-bg); }
 .api-history-item__content .markdown-code__pre { background-color: var(--code-bg); }
 .api-reference .live-responses-table .code-block { margin: 8px 0 0; }
+/* Swagger 原生代码块适配层：保留 React 节点，只叠加统一样式。 */
+.api-code-header { display: flex; align-items: center; justify-content: space-between; min-height: 42px; padding: 0 14px; color: var(--code-muted); font-family: var(--font-code); font-size: 12px; letter-spacing: .02em; background: var(--code-bg); border-bottom: 1px solid var(--code-border); }
+.api-code-header .copy-button { flex: 0 0 auto; }
+.api-code-shell-header { border: 1px solid var(--code-border); border-bottom: 0; border-radius: var(--radius-md) var(--radius-md) 0 0; }
+.api-code-shell { margin: 8px 0 0; border: 1px solid var(--code-border); border-radius: 0 0 var(--radius-md) var(--radius-md); }
+.markdown-code__scroll { width: 100%; max-width: 100%; min-width: 0; margin: 0; overflow-x: auto; overflow-y: hidden; white-space: pre !important; word-break: normal !important; overflow-wrap: normal !important; }
+.markdown-code__content.markdown-code__scroll { background: var(--code-bg); }
+.api-reference .highlight-code.code-block { overflow: hidden; background: var(--code-bg); border: 1px solid var(--code-border); border-radius: var(--radius-md); }
+.api-reference .highlight-code .markdown-code__scroll { border: 0; border-radius: 0; }
 /* 响应表固定列宽，长代码只在代码块内部横向滚动，不撑宽面板或遮挡复制按钮。 */
 .api-reference .responses-table { table-layout: fixed; width: 100%; }
 .api-reference .responses-table .response-col_status { width: 84px; }

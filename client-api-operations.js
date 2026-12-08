@@ -376,11 +376,33 @@
       }
     }
 
-    // Request URL、响应头、请求耗时等 Swagger 原生 pre 统一为文档代码块。
+    // 给 Swagger 原生代码块插入统一标题栏；保留 React 节点，只添加类和兄弟节点。
+    function ensureCodeHeader(pre, label, shell) {
+      const text = pre.textContent;
+      let header = pre.previousElementSibling;
+      if (header && header.classList.contains("api-code-header")) {
+        const copy = header.querySelector(".copy-button");
+        if (copy) copy.dataset.copy = text;
+        return header;
+      }
+      header = document.createElement("div");
+      header.className = shell ? "api-code-header api-code-shell-header" : "api-code-header";
+      const title = document.createElement("span");
+      title.textContent = label;
+      const copy = document.createElement("button");
+      copy.type = "button";
+      copy.className = "copy-button";
+      copy.dataset.copy = text;
+      copy.innerHTML = `${COPY_ICON}<span>复制</span>`;
+      header.append(title, copy);
+      pre.parentNode.insertBefore(header, pre);
+      return header;
+    }
+
+    // Request URL、响应头、请求耗时等 Swagger 原生 pre 只叠加统一样式与标题栏。
     function decorateMicrolightBlocks() {
-      for (const pre of container.querySelectorAll("pre.microlight:not([data-docskit-code])")) {
-        if (pre.closest(".markdown-code")) continue;
-        pre.dataset.docskitCode = "true";
+      for (const pre of container.querySelectorAll("pre.microlight")) {
+        if (pre.closest(".highlight-code")) continue;
         const requestUrl = pre.closest(".request-url");
         let label = "代码示例";
         let heading = null;
@@ -399,56 +421,41 @@
         const text = headerLines.length
           ? Array.from(headerLines, (line) => line.textContent.trim()).join("\n")
           : pre.textContent;
-        pre.replaceWith(createCodeBlock(label, text));
+        pre.classList.add("markdown-code__content", "markdown-code__scroll", "api-code-shell");
+        ensureCodeHeader(pre, label, true).querySelector(".copy-button").dataset.copy = text;
         if (heading) heading.hidden = true;
       }
     }
 
-    // Try it out 与 Cancel 使用图标表达，保留无障碍名称和提示。
+    // Try it out 与 Cancel 通过 CSS 图标展示，不修改按钮内容，避免 React 更新失败。
     function decorateTryOutButtons() {
-      for (const button of container.querySelectorAll(".try-out__btn")) {
-        const state = button.classList.contains("cancel") ? "cancel" : "try";
-        if (button.dataset.docskitIcon === state) continue;
-        button.dataset.docskitIcon = state;
-        button.classList.add("api-try-out-button");
-        const label = state === "cancel" ? "Cancel" : "Try it out";
-        button.title = label;
-        button.setAttribute("aria-label", label);
-        button.innerHTML = state === "cancel"
-          ? '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="m6 6 12 12M18 6 6 18"/></svg>'
-          : '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M8 5v14l11-7z"/></svg>';
-      }
+      for (const button of container.querySelectorAll(".try-out__btn")) button.classList.add("api-try-out-button");
     }
 
-    // 把 Swagger 官方响应体统一成文档代码块：顶部标题与复制按钮，移除右下角浮动按钮。
+    // Swagger 响应体只叠加统一样式，保留原有 pre 与 React 节点。
     function decorateResponseBlocks() {
-      for (const highlight of container.querySelectorAll(".highlight-code:not([data-docskit-code])")) {
+      for (const highlight of container.querySelectorAll(".highlight-code")) {
+        highlight.classList.add("code-block", "markdown-code");
         const pre = highlight.querySelector("pre");
         if (!pre) continue;
-        highlight.dataset.docskitCode = "true";
-        highlight.classList.add("code-block", "markdown-code");
-        const source = pre.textContent;
-        const header = document.createElement("div");
-        header.className = "code-header";
-        const label = document.createElement("span");
-        label.textContent = highlight.closest(".live-responses-table") ? "Response body" : "示例代码";
-        const copy = document.createElement("button");
-        copy.type = "button";
-        copy.className = "copy-button";
-        copy.dataset.copy = source;
-        copy.innerHTML = `${COPY_ICON}<span>复制</span>`;
-        header.append(label, copy);
-        const wrappedPre = document.createElement("pre");
-        wrappedPre.className = "markdown-code__pre";
-        const code = document.createElement("code");
-        code.className = "markdown-code__content";
-        // 复用文档代码块的分行实现，长行撑开内部滚动宽度并显示底部滚动条。
-        const core = window.DocsKitCodeBlockCore;
-        code.innerHTML = core && typeof core.wrapHighlightedCode === "function" ? core.wrapHighlightedCode(pre.innerHTML) : pre.innerHTML;
-        wrappedPre.append(code);
-        pre.replaceWith(wrappedPre);
-        highlight.querySelectorAll(".copy-to-clipboard, .download-contents").forEach((node) => node.remove());
-        highlight.prepend(header);
+        highlight.querySelectorAll(".copy-to-clipboard, .download-contents").forEach((node) => { node.hidden = true; });
+        const label = highlight.closest(".live-responses-table") ? "Response body" : "示例代码";
+        let header = Array.from(highlight.children).find((child) => child.classList.contains("api-code-header"));
+        if (!header) {
+          header = document.createElement("div");
+          header.className = "api-code-header";
+          const title = document.createElement("span");
+          title.textContent = label;
+          const copy = document.createElement("button");
+          copy.type = "button";
+          copy.className = "copy-button";
+          copy.innerHTML = `${COPY_ICON}<span>复制</span>`;
+          header.append(title, copy);
+          highlight.prepend(header);
+        }
+        const copy = header.querySelector(".copy-button");
+        if (copy) copy.dataset.copy = pre.textContent;
+        pre.classList.add("markdown-code__content", "markdown-code__scroll");
       }
     }
 
