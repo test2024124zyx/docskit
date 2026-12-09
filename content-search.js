@@ -1,6 +1,7 @@
 "use strict";
 
 const { parseMarkdown, stripMarkdown, slugify } = require("./markdown");
+const { normalizeSearchText } = require("./search-core");
 
 // 直接遍历渲染器的语法树，确保代码内容与章节锚点不会在索引时丢失。
 function buildSearchFields(body, documentPath) {
@@ -41,7 +42,7 @@ function buildSearchFields(body, documentPath) {
   if (current.id || current.text.trim() || current.code.trim()) sections.push(current);
   const normalized = sections.map((section) => ({ ...section, text: section.text.trim(), code: section.code.trim() }));
   const plainBody = normalized.map((section) => [section.title, section.text, section.code].filter(Boolean).join("\n")).join("\n");
-  return { plainBody, searchText: plainBody.toLocaleLowerCase(), sections: normalized };
+  return { plainBody, searchText: normalizeSearchText(plainBody), sections: normalized };
 }
 
 module.exports = { buildSearchFields };

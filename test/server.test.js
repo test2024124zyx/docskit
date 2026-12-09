@@ -202,6 +202,13 @@ test("配置、全文搜索和并发请求正常工作", async () => {
 
     const search = await requestJson(baseUrl, `/api/search?q=${encodeURIComponent("正文搜索词")}`);
     assert.deepEqual(search.results.map((result) => result.path), ["guide/intro.md"]);
+    assert.equal(search.total, 1);
+    const firstPage = await requestJson(baseUrl, `/api/search?q=${encodeURIComponent("正文搜索词")}&limit=1&offset=0`);
+    assert.equal(firstPage.results.length, 1);
+    assert.equal(firstPage.total, 1);
+    const emptyPage = await requestJson(baseUrl, `/api/search?q=${encodeURIComponent("正文搜索词")}&limit=1&offset=1`);
+    assert.deepEqual(emptyPage.results, []);
+    assert.equal(emptyPage.total, 1);
     const document = await requestJson(baseUrl, `/api/document?path=${encodeURIComponent("guide/intro.md")}`);
     assert.match(document.html, /这里包含正文搜索词/);
   });

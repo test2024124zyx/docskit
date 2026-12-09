@@ -13,6 +13,23 @@
   let currentQuery = "";
   let phase = "idle";
   let focusTimer;
+  let searchHasMore = false;
+  let moreButton = null;
+
+  function moreControl() {
+    if (moreButton) return moreButton;
+    moreButton = document.createElement("button");
+    moreButton.type = "button";
+    moreButton.className = "search-more";
+    moreButton.textContent = "加载更多结果";
+    moreButton.addEventListener("click", loadMore);
+    results.after(moreButton);
+    return moreButton;
+  }
+
+  function setMoreVisible(visible) {
+    moreControl().hidden = !visible;
+  }
 
   function announce(message) {
     if (status) status.textContent = message;
@@ -46,6 +63,8 @@
     input.setAttribute("aria-expanded", "true");
     input.value = currentQuery = "";
     clearSelection("idle");
+    searchHasMore = false;
+    setMoreVisible(false);
     results.innerHTML = '<span class="search-empty">输入关键词，搜索全部 Markdown 文档</span>';
     announce("输入关键词搜索文档");
     focusTimer = window.setTimeout(() => input.focus(), 20);
@@ -55,6 +74,8 @@
     window.clearTimeout(focusTimer);
     cancelSearch();
     clearSelection("idle");
+    searchHasMore = false;
+    setMoreVisible(false);
     modal.classList.remove("is-open");
     modal.setAttribute("aria-hidden", "true");
     input.setAttribute("aria-expanded", "false");
@@ -78,10 +99,12 @@
     if (scroll && typeof selected.scrollIntoView === "function") selected.scrollIntoView({ block: "nearest", inline: "nearest" });
   }
 
-  function renderSearchResults(items) {
+  function renderSearchResults({ hasMore = false } = {}) {
+    const items = state.searchResults;
     results.innerHTML = "";
     if (!items.length) {
       results.innerHTML = '<span class="search-empty">没有找到相关内容，试试其他关键词</span>';
+      setMoreVisible(false);
       announce("没有找到相关内容");
       return;
     }
@@ -104,17 +127,26 @@
         appendHighlightedText(text, String(value || ""));
         copy.appendChild(text);
       }
+      if (result.partial) {
+        const badge = document.createElement("span");
+        badge.className = "search-result__partial";
+        badge.textContent = "部分匹配";
+        copy.appendChild(badge);
+      }
       item.appendChild(copy);
       item.insertAdjacentHTML("beforeend", iconSvg("chevron-right", "search-result__arrow"));
       results.appendChild(item);
     });
+    setMoreVisible(hasMore);
     syncSelection(false);
-    announce(`找到 ${items.length} 条结果，使用上下方向键选择`);
+    announce(`找到 ${items.length} 条结果${hasMore ? "，可加载更多" : ""}，使用上下方向键选择`);
   }
 
   function appendHighlightedText(element, text) {
     // 只通过文本节点及 mark 创建高亮，查询内容不能进入 HTML 模板。
-    const terms = currentQuery.toLocaleLowerCase().split(/\s+/).filter(Boolean);
+    const terms = searchCore?.tokenizeQuery
+      ? searchCore.tokenizeQuery(currentQuery)
+      : currentQuery.toLocaleLowerCase().split(/\s+/).filter(Boolean);
     const lower = text.toLocaleLowerCase();
     let offset = 0;
     while (offset < text.length) {
@@ -139,32 +171,61 @@
     return state.staticSearchPromise;
   }
 
-  async function runSearch(query) {
+  async function fetchSearchPage(query, offset, controller) {
+    if (staticBuildData()) {
+      const documents = await loadStaticSearchIndex();
+      return searchCore.searchDocuments(documents, query, { limit: SEARCH_LIMIT + 1, offset });
+    }
+    const payload = await requestJson(`/api/search?q=${encodeURIComponent(query)}&offset=${offset}&limit=${SEARCH_LIMIT + 1}`, controller ? { signal: controller.signal } : {});
+    return payload.results || [];
+  }
+
+  async function runSearch(query, options = {}) {
+    const append = options.append === true;
     cancelSearch();
     const requestId = state.searchRequestId;
     const normalized = query.trim();
     currentQuery = normalized;
-    clearSelection(normalized ? "loading" : "idle");
+    if (!append) clearSelection(normalized ? "loading" : "idle");
     if (!normalized) {
       results.innerHTML = '<span class="search-empty">输入关键词，搜索全部 Markdown 文档</span>';
+      setMoreVisible(false);
       announce("输入关键词搜索文档");
       return;
     }
+    const offset = append ? state.searchResults.length : 0;
+    if (!append) {
+      state.searchResults = [];
+      searchHasMore = false;
+      setMoreVisible(false);
+      results.innerHTML = '<span class="search-empty"><span class="loading-spinner"></span>正在搜索正文...</span>';
+      announce("正在搜索");
+    } else {
+      phase = "loading";
+      setMoreVisible(false);
+      results.setAttribute("aria-busy", "true");
+    }
     const controller = createAbortController();
     state.searchAbortController = controller;
-    results.innerHTML = '<span class="search-empty"><span class="loading-spinner"></span>正在搜索正文...</span>';
-    announce("正在搜索");
     try {
-      const payload = staticBuildData()
-        ? { results: searchCore.searchDocuments(await loadStaticSearchIndex(), normalized, { limit: SEARCH_LIMIT }) }
-        : await requestJson(`/api/search?q=${encodeURIComponent(normalized)}`, controller ? { signal: controller.signal } : {});
+      const page = await fetchSearchPage(normalized, offset, controller);
       if (requestId !== state.searchRequestId) return;
       phase = "ready";
       results.setAttribute("aria-busy", "false");
-      state.searchResults = payload.results || [];
-      renderSearchResults(state.searchResults);
+      const existing = new Set(state.searchResults.map((result) => `${result.path}\0${result.hash || ""}`));
+      const next = page.slice(0, SEARCH_LIMIT).filter((result) => !existing.has(`${result.path}\0${result.hash || ""}`));
+      state.searchResults = append ? [...state.searchResults, ...next] : next;
+      searchHasMore = page.length > SEARCH_LIMIT;
+      renderSearchResults({ hasMore: searchHasMore });
     } catch (error) {
       if (requestId !== state.searchRequestId || error.name === "AbortError") return;
+      if (append) {
+        phase = "ready";
+        results.setAttribute("aria-busy", "false");
+        setMoreVisible(searchHasMore);
+        announce(error.message || "加载更多失败，可以重试");
+        return;
+      }
       clearSelection("error");
       results.innerHTML = `<span class="search-empty">${escapeHtml(error.message || "搜索失败")}<button type="button" class="search-retry">重试搜索</button></span>`;
       announce(error.message || "搜索失败，可以重试");
@@ -174,11 +235,18 @@
     }
   }
 
+  function loadMore() {
+    if (phase === "loading" || !searchHasMore || !currentQuery) return;
+    runSearch(currentQuery, { append: true });
+  }
+
   input.addEventListener("input", (event) => {
     // 输入变化立即废弃旧结果，不能等防抖计时器启动后才取消旧查询。
     cancelSearch();
     currentQuery = input.value.trim();
     clearSelection(currentQuery ? "loading" : "idle");
+    searchHasMore = false;
+    setMoreVisible(false);
     results.innerHTML = `<span class="search-empty">${currentQuery ? "正在搜索正文..." : "输入关键词，搜索全部 Markdown 文档"}</span>`;
     if (!event.isComposing) state.searchTimer = window.setTimeout(() => runSearch(input.value), SEARCH_DELAY_MS);
   });

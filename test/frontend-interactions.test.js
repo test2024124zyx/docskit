@@ -377,6 +377,35 @@ test("键盘搜索选项关联输入框并保持可见，输入法确认不会�
   } finally { mounted.cleanup(); }
 });
 
+test("搜索支持加载更多并保留已加载结果", async () => {
+  const makeResult = (index) => ({ path: `guide/doc-${index}.md`, title: `文档 ${index}`, description: "", snippet: "片段", hash: "", sectionTitle: "", icon: "file-text" });
+  const mounted = await mount({ response: (endpoint) => {
+    if (!endpoint.startsWith("/api/search")) return null;
+    const url = new URL(endpoint, "http://docs.test");
+    const offset = Number(url.searchParams.get("offset") || 0);
+    const results = offset === 0
+      ? Array.from({ length: 31 }, (_, index) => makeResult(index))
+      : Array.from({ length: 2 }, (_, index) => makeResult(31 + index));
+    return { ok: true, json: async () => ({ results, total: 33 }) };
+  } });
+  try {
+    const { document, window } = mounted;
+    document.querySelector('[data-action="open-search"]').click();
+    const input = document.querySelector("#search-input");
+    input.value = "文档";
+    input.dispatchEvent(new window.Event("input", { bubbles: true }));
+    await delay(260);
+    assert.equal(document.querySelectorAll(".search-result").length, 30);
+    const more = document.querySelector(".search-more");
+    assert.ok(more);
+    assert.equal(more.hidden, false);
+    more.click();
+    await delay(80);
+    assert.equal(document.querySelectorAll(".search-result").length, 32);
+    assert.equal(document.querySelector(".search-more").hidden, true);
+  } finally { mounted.cleanup(); }
+});
+
 test("代码组同步语言并支持方向键，复制Markdown保留原始正文", async () => {
   const group = (suffix) => `<div class="markdown-code-group" data-code-group="sdk"><div role="tablist"><button role="tab" data-code-tab data-code-language="js" id="tab-js-${suffix}" aria-controls="panel-js-${suffix}" aria-selected="true">JavaScript</button><button role="tab" data-code-tab data-code-language="go" id="tab-go-${suffix}" aria-controls="panel-go-${suffix}" aria-selected="false" tabindex="-1">Go</button></div><div role="tabpanel" data-code-panel id="panel-js-${suffix}">js示例</div><div role="tabpanel" data-code-panel id="panel-go-${suffix}" hidden>go示例</div></div>`;
   const original = "## 接口\n\n```go\nfmt.Println(1)\n```";

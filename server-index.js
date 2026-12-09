@@ -7,6 +7,7 @@ const { createHash } = require("node:crypto");
 const { splitFrontMatter, humanizeName, firstHeading, firstParagraph } = require("./markdown");
 const { createHttpError } = require("./server-filesystem");
 const { apiConnectSources } = require("./server-api-policy");
+const { normalizeSearchText } = require("./search-core");
 const {
   MAX_MARKDOWN_BYTES, MAX_DIRECTORY_DEPTH, MAX_DOCUMENT_COUNT, MAX_DIRECTORY_WATCHERS,
   DEFAULT_INDEX_BYTES, INDEX_POLL_INTERVAL_MS, INDEX_RETRY_DELAY_MS
@@ -105,7 +106,7 @@ async function scanDocuments(docsDir, options = {}) {
         icon: front.attributes.icon || "", hidden: false,
         body: front.body, ...fields,
         ...(apiReference ? { apiReference } : {}),
-        searchText: `${title}\n${relativePath}\n${fields.searchText}`.toLocaleLowerCase(),
+        searchText: normalizeSearchText(`${title}\n${relativePath}\n${fields.searchText}`),
         updatedAt: fileStat.mtime.toISOString(), ...creationTime(fileStat),
         cacheKey: `${path.resolve(absolutePath)}:${fileStat.size}:${fileStat.mtimeMs}:${fileStat.ctimeMs}:${apiRevision}`
       };
