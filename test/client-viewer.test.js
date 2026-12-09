@@ -15,7 +15,7 @@ function mount() {
     <img src="https://docs.test/a.png" alt="图 A" />
     <img src="https://docs.test/b.png" alt="图 B" />
     <figure class="markdown-media"><video class="markdown-media__player" src="https://docs.test/v.mp4"></video></figure>
-    <div class="markdown-diagram is-rendered"><div class="markdown-mermaid__source"><svg viewBox="0 0 10 10"><rect width="10" height="10"></rect></svg></div></div>
+    <div class="code-block markdown-code markdown-diagram" data-language="mermaid"><div class="code-header"><span>mermaid</span></div><div class="markdown-mermaid__source"><svg viewBox="0 0 10 10"><rect width="10" height="10"></rect></svg></div><pre class="markdown-mermaid__fallback"><code>graph TD</code></pre></div>
   </div></article></body></html>`, { url: "https://docs.test/", runScripts: "outside-only" });
   dom.window.iconSvg = (name, className) => `<svg class="${className || ""}" data-icon="${name}" aria-hidden="true"></svg>`;
   dom.window.eval(source);
@@ -191,12 +191,20 @@ test("Mermaid 图表可预览、旋转和下载", () => {
     window.URL.revokeObjectURL = () => {};
     const article = window.document.getElementById("article");
     window.DocsKitViewer.enhance(article);
-    window.document.querySelector(".markdown-diagram svg").dispatchEvent(new window.MouseEvent("click", { bubbles: true, cancelable: true }));
+    const diagram = article.querySelector(".markdown-diagram");
+    // 真实图表在代码块头部有全屏和折叠图标，点击这些控件不能误开图表预览。
+    const collapse = diagram.querySelector('[data-action="code-collapse"]');
+    assert.ok(collapse);
+    collapse.click();
+    assert.equal(window.document.querySelector(".media-lightbox"), null);
+    diagram.querySelector(".markdown-mermaid__source svg").dispatchEvent(new window.MouseEvent("click", { bubbles: true, cancelable: true }));
     const overlay = window.document.querySelector(".media-lightbox");
     assert.equal(overlay.hidden, false);
     assert.equal(overlay.getAttribute("aria-label"), "图表预览");
     const chart = overlay.querySelector(".media-lightbox__canvas svg");
     assert.ok(chart);
+    // 必须是图表 SVG 而不是头部图标。
+    assert.equal(chart.getAttribute("viewBox"), "0 0 10 10");
     // 克隆后必须有明确的布局尺寸，否则全屏查看器里会塌缩成空白。
     assert.ok(Number(chart.getAttribute("width")) > 0);
     assert.ok(Number(chart.getAttribute("height")) > 0);

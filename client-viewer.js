@@ -438,8 +438,10 @@
       return;
     }
     const diagram = event.target.closest?.(".markdown-diagram");
-    if (diagram) {
-      const svg = diagram.querySelector("svg");
+    // 代码块头部包含查看器和复制图标，点击这些控件时不能误开图表预览。
+    if (diagram && !event.target.closest?.(".code-header")) {
+      // 必须取图表源的 SVG；头部操作按钮里也有 SVG 图标。
+      const svg = diagram.querySelector(".markdown-mermaid__source svg");
       if (svg) {
         event.preventDefault();
         openMermaid(svg, event.target);
