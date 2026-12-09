@@ -639,6 +639,8 @@ mark.find-highlight.is-current { background: var(--yellow); }
 .markdown-math { overflow-x: auto; }
 .markdown-math--block { margin: 22px 0; padding: 8px 0; }
 .markdown-math__fallback { color: inherit; }
+/* 代码块中的公式沿用代码块深色底，必须改用浅色前景，否则深底深字难以辨认。 */
+.code-block .markdown-math--block { margin: 0; padding: 20px; color: var(--code-text); background: var(--code-bg); }
 .markdown-mermaid__source { display: none; max-width: 100%; overflow-x: auto; padding: 20px; background: #fff; }
 /* Mermaid 依赖可见布局测量文本：渲染期间保留布局只隐藏视觉，完成后显示图表。 */
 .markdown-diagram.is-rendering .markdown-mermaid__source { display: block; visibility: hidden; }
@@ -926,6 +928,7 @@ mark.find-highlight.is-current { background: var(--yellow); }
   .markdown-code__content { color: #111 !important; white-space: pre-wrap !important; overflow-wrap: anywhere !important; }
   .markdown-code__line { min-width: 0 !important; white-space: pre-wrap !important; }
   .markdown-code__pre--line-numbers .markdown-code__line::before { color: #777 !important; border-color: #ddd !important; }
+  .code-block .markdown-math--block { color: #111 !important; background: #fff !important; }
   .code-header, .api-code-header { background: #f3f4f6 !important; color: #333 !important; border-color: #ddd !important; }
   .markdown-code__content [class^="hljs-"] { color: #222 !important; background: transparent !important; font-style: normal !important; font-weight: normal !important; }
   .copy-button, .heading-copy, .page-action, .api-history-summary-action,

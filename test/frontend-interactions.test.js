@@ -761,3 +761,10 @@ test("Mermaid 渲染状态切换源码容器可见性并隔离图标样式", () 
     assert.match(css, /\.media-lightbox__canvas svg[^{]*\{[^}]*fill:\s*initial/);
   } finally { dom.window.close(); }
 });
+
+test("代码块中的公式使用浅色前景并适配打印", () => {
+  const css = fs.readFileSync(path.join(root, "styles.css"), "utf8");
+  // 代码块是深色底，公式必须继承浅色代码前景，否则对比度不足。
+  assert.match(css, /\.code-block \.markdown-math--block[^{]*\{[^}]*color:\s*var\(--code-text\)/);
+  assert.match(css, /@media print[\s\S]*?\.code-block \.markdown-math--block[^{]*\{[^}]*color:\s*#111/);
+});

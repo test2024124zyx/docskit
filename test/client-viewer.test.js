@@ -195,7 +195,12 @@ test("Mermaid 图表可预览、旋转和下载", () => {
     const overlay = window.document.querySelector(".media-lightbox");
     assert.equal(overlay.hidden, false);
     assert.equal(overlay.getAttribute("aria-label"), "图表预览");
-    assert.ok(overlay.querySelector(".media-lightbox__canvas svg"));
+    const chart = overlay.querySelector(".media-lightbox__canvas svg");
+    assert.ok(chart);
+    // 克隆后必须有明确的布局尺寸，否则全屏查看器里会塌缩成空白。
+    assert.ok(Number(chart.getAttribute("width")) > 0);
+    assert.ok(Number(chart.getAttribute("height")) > 0);
+    assert.equal(chart.style.maxWidth, "");
     assert.equal(overlay.querySelector(".media-lightbox__counter").hidden, true);
     const download = overlay.querySelector(".media-lightbox__download");
     assert.equal(download.hidden, false);

@@ -18,6 +18,14 @@
   const PERCENT = 100;
   // 打开查看器时锁定页面滚动，关闭时解除。
   const BODY_LOCK_CLASS = "is-lightbox-open";
+  // 图表按视口适配时的默认留白，与 styles.css 中的查看器变量保持一致。
+  const DEFAULT_VIEWER_EDGE_X = 48;
+  const DEFAULT_VIEWER_EDGE_Y = 24;
+  const DEFAULT_VIEWER_TOOLBAR_HEIGHT = 64;
+  const DEFAULT_VIEWPORT_WIDTH = 1280;
+  const DEFAULT_VIEWPORT_HEIGHT = 800;
+  // 矢量图表可以无损放大，初始适配最多放大 6 倍，避免超大图把缩放按钮推到极端。
+  const MAX_INITIAL_CHART_SCALE = 6;
 
   let overlay = null;
   let stage = null;
@@ -191,6 +199,30 @@
     applyTransform();
   }
 
+  function parseViewBox(value) {
+    const parts = String(value || "").trim().split(/[\s,]+/).map(Number);
+    if (parts.length !== 4 || parts.some((part) => !Number.isFinite(part))) return null;
+    return parts[2] > 0 && parts[3] > 0 ? { width: parts[2], height: parts[3] } : null;
+  }
+
+  function viewerMetric(name, fallback) {
+    try {
+      const value = parseFloat(root.getComputedStyle(overlay).getPropertyValue(name));
+      return Number.isFinite(value) ? value : fallback;
+    } catch { return fallback; }
+  }
+
+  function chartDisplaySize(viewBox) {
+    const edgeX = viewerMetric("--viewer-edge-x", DEFAULT_VIEWER_EDGE_X);
+    const edgeY = viewerMetric("--viewer-edge-y", DEFAULT_VIEWER_EDGE_Y);
+    const toolbar = viewerMetric("--viewer-toolbar-height", DEFAULT_VIEWER_TOOLBAR_HEIGHT);
+    const availableWidth = Math.max(viewBox.width, (root.innerWidth || DEFAULT_VIEWPORT_WIDTH) - edgeX * 2);
+    const availableHeight = Math.max(viewBox.height, (root.innerHeight || DEFAULT_VIEWPORT_HEIGHT) - toolbar - edgeY * 2);
+    const fit = Math.min(availableWidth / viewBox.width, availableHeight / viewBox.height, MAX_INITIAL_CHART_SCALE);
+    const scale = Math.max(1, fit);
+    return { width: Math.round(viewBox.width * scale), height: Math.round(viewBox.height * scale) };
+  }
+
   function downloadName(value, fallback) {
     try {
       const name = decodeURIComponent(new URL(value, root.location.href).pathname.split("/").pop() || "");
@@ -242,8 +274,22 @@
       nextButton.hidden = !multiple;
     } else if (state?.type === "mermaid" && state.svg) {
       const clone = state.svg.cloneNode(true);
+      const sourceWidth = clone.getAttribute("width");
+      const sourceHeight = clone.getAttribute("height");
       clone.removeAttribute("width");
       clone.removeAttribute("height");
+      // 去掉 Mermaid 内联的 max-width 上限，按 viewBox 和视口给 SVG 明确的布局尺寸。
+      const viewBox = parseViewBox(clone.getAttribute("viewBox"));
+      if (viewBox) {
+        const display = chartDisplaySize(viewBox);
+        clone.setAttribute("width", String(display.width));
+        clone.setAttribute("height", String(display.height));
+        clone.style.removeProperty("max-width");
+        clone.style.removeProperty("max-height");
+      } else {
+        if (sourceWidth) clone.setAttribute("width", sourceWidth);
+        if (sourceHeight) clone.setAttribute("height", sourceHeight);
+      }
       canvas.append(clone);
       const source = `<?xml version="1.0" encoding="UTF-8"?>\n${new XMLSerializer().serializeToString(state.svg)}`;
       const blob = new Blob([source], { type: "image/svg+xml;charset=utf-8" });
