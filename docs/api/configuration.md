@@ -66,7 +66,7 @@ icon: settings
     }
   },
   "topbar": {
-    "version": "v1.0.1",
+    "version": "v1.3.0",
     "search": true,
     "themeToggle": true,
     "links": [
@@ -183,7 +183,7 @@ icon: settings
 ```json
 {
   "topbar": {
-    "version": "v1.0.1",
+    "version": "v1.3.0",
     "search": true,
     "themeToggle": true,
     "links": [
