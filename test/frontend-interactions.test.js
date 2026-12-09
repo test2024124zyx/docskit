@@ -10,7 +10,7 @@ const root = path.resolve(__dirname, "..");
 const delay = (time = 0) => new Promise((resolve) => setTimeout(resolve, time));
 const documentData = (file = "guide/intro.md") => ({ path: file, title: file === "guide/intro.md" ? "入门" : "接口", updatedAt: "2026-01-01", headings: [{ id: "auth", level: 2, title: "认证" }], html: '<h2 id="auth">认证</h2><p>正文</p>' });
 
-async function mount({ response, width = 1200, site = {}, health, api } = {}) {
+async function mount({ response, width = 1200, site = {}, health, api, mermaid } = {}) {
   const dom = new JSDOM(fs.readFileSync(path.join(root, "index.html"), "utf8"), { url: "http://docs.test/", runScripts: "outside-only", pretendToBeVisual: true });
   const { window } = dom;
   const requests = [];
@@ -21,6 +21,7 @@ async function mount({ response, width = 1200, site = {}, health, api } = {}) {
   window.IntersectionObserver = class { constructor(callback) { observers.push(callback); } observe() {} disconnect() {} };
   window.requestAnimationFrame = (callback) => callback();
   if (api) window.DocsKitApi = api;
+  if (mermaid) window.mermaid = mermaid;
   const tree = [{ type: "directory", path: "guide", title: "指南", children: [{ type: "file", path: "guide/intro.md", title: "入门" }, { type: "file", path: "guide/api.md", title: "接口" }] }];
   window.fetch = async (endpoint, options) => {
     requests.push(String(endpoint));
@@ -680,5 +681,83 @@ test("宽表保留独立滚动边界且表头不被挤成竖排", () => {
     assert.equal(window.getComputedStyle(wrap.querySelector("th")).whiteSpace, "nowrap");
     assert.equal(window.getComputedStyle(wrap.querySelector("table")).minWidth, "440px");
     assert.equal(window.getComputedStyle(wrap.querySelector("td:last-child")).whiteSpace, "normal");
+  } finally { dom.window.close(); }
+});
+
+test("Mermaid 渲染期间保留可测量布局并在完成后显示图表", async () => {
+  const states = [];
+  const mermaid = {
+    initialize() {},
+    async run({ nodes }) {
+      for (const node of nodes) {
+        states.push(node.closest(".markdown-diagram")?.classList.contains("is-rendering"));
+        node.innerHTML = '<svg viewBox="0 0 100 50"><rect width="100" height="50"></rect></svg>';
+      }
+    }
+  };
+  const mounted = await mount({
+    mermaid,
+    response: (endpoint) => {
+      if (!endpoint.startsWith("/api/document")) return null;
+      return { ok: true, json: async () => ({ ...documentData(), html: '<div class="code-block markdown-code markdown-diagram" data-language="mermaid"><div class="markdown-mermaid__source" data-mermaid-source>graph TD</div><pre class="markdown-mermaid__fallback"><code>graph TD</code></pre></div>' }) };
+    }
+  });
+  try {
+    await delay();
+    const diagram = mounted.document.querySelector(".markdown-diagram");
+    // Mermaid 执行时必须已经处于保留布局的渲染状态，否则文本测量会失败。
+    assert.deepEqual(states, [true]);
+    assert.equal(diagram.classList.contains("is-rendering"), false);
+    assert.equal(diagram.classList.contains("is-rendered"), true);
+    assert.ok(diagram.querySelector(".markdown-mermaid__source svg"));
+  } finally { mounted.cleanup(); }
+});
+
+test("Mermaid 渲染失败时退出渲染状态并保留源码回退", async () => {
+  const mermaid = {
+    initialize() {},
+    async run() { throw new Error("图表语法错误"); }
+  };
+  const mounted = await mount({
+    mermaid,
+    response: (endpoint) => {
+      if (!endpoint.startsWith("/api/document")) return null;
+      return { ok: true, json: async () => ({ ...documentData(), html: '<div class="code-block markdown-code markdown-diagram" data-language="mermaid"><div class="markdown-mermaid__source" data-mermaid-source>graph TD</div><pre class="markdown-mermaid__fallback"><code>graph TD</code></pre></div>' }) };
+    }
+  });
+  try {
+    await delay();
+    const diagram = mounted.document.querySelector(".markdown-diagram");
+    assert.equal(diagram.classList.contains("is-rendering"), false);
+    assert.equal(diagram.classList.contains("is-render-error"), true);
+    assert.equal(diagram.classList.contains("is-rendered"), false);
+    assert.ok(diagram.querySelector(".markdown-mermaid__fallback"));
+  } finally { mounted.cleanup(); }
+});
+
+test("Mermaid 渲染状态切换源码容器可见性并隔离图标样式", () => {
+  const css = fs.readFileSync(path.join(root, "styles.css"), "utf8");
+  const dom = new JSDOM(`<style>${css}</style>
+    <div id="rendering" class="markdown-diagram is-rendering"><div id="rendering-source" class="markdown-mermaid__source"></div><pre id="rendering-fallback" class="markdown-mermaid__fallback"></pre></div>
+    <div id="rendered" class="markdown-diagram is-rendered"><div id="rendered-source" class="markdown-mermaid__source"><svg id="rendered-svg"></svg></div><pre id="rendered-fallback" class="markdown-mermaid__fallback"></pre></div>
+    <div id="failed" class="markdown-diagram is-render-error"><div id="failed-source" class="markdown-mermaid__source"></div><pre id="failed-fallback" class="markdown-mermaid__fallback"></pre></div>`);
+  try {
+    const { window } = dom;
+    const style = (id) => window.getComputedStyle(window.document.getElementById(id));
+    // 渲染期间必须保持 display:block 参与布局，只用 visibility 隐藏视觉内容。
+    assert.equal(style("rendering-source").display, "block");
+    assert.equal(style("rendering-source").visibility, "hidden");
+    assert.equal(style("rendering-fallback").display, "none");
+    assert.equal(style("rendered-source").display, "block");
+    assert.equal(style("rendered-source").visibility, "visible");
+    assert.equal(style("rendered-fallback").display, "none");
+    // 失败时回到默认源码回退。
+    assert.equal(style("failed-source").display, "none");
+    assert.equal(style("failed-fallback").display, "block");
+    // 全局 SVG 图标规则会把 fill 设为 none，图表 SVG 必须恢复自身主题值。
+    assert.notEqual(style("rendered-svg").fill, "none");
+    assert.match(css, /\.markdown-diagram svg[^{]*\{[^}]*fill:\s*initial/);
+    // 媒体查看器中的图表克隆同样需要恢复 Mermaid 自身样式。
+    assert.match(css, /\.media-lightbox__canvas svg[^{]*\{[^}]*fill:\s*initial/);
   } finally { dom.window.close(); }
 });

@@ -640,9 +640,14 @@ mark.find-highlight.is-current { background: var(--yellow); }
 .markdown-math--block { margin: 22px 0; padding: 8px 0; }
 .markdown-math__fallback { color: inherit; }
 .markdown-mermaid__source { display: none; max-width: 100%; overflow-x: auto; padding: 20px; background: #fff; }
+/* Mermaid 依赖可见布局测量文本：渲染期间保留布局只隐藏视觉，完成后显示图表。 */
+.markdown-diagram.is-rendering .markdown-mermaid__source { display: block; visibility: hidden; }
 .markdown-diagram.is-rendered .markdown-mermaid__source { display: block; }
+.markdown-diagram.is-rendering .markdown-mermaid__fallback,
 .markdown-diagram.is-rendered .markdown-mermaid__fallback { display: none; }
 .markdown-mermaid__source svg { max-width: 100%; height: auto; }
+/* Mermaid 图形使用自身主题的填充和描边，避免继承全局 SVG 图标规则后变成透明。 */
+.markdown-diagram svg, .media-lightbox__canvas svg { fill: initial; stroke: initial; stroke-width: initial; stroke-linecap: initial; stroke-linejoin: initial; }
 .markdown-body del { color: var(--text-muted); }
 .markdown-icon { display: inline-flex; align-items: center; justify-content: center; width: 1.15em; height: 1.15em; margin: 0 .18em; color: var(--accent); vertical-align: -.2em; }
 .markdown-icon__svg { width: 100%; height: 100%; }

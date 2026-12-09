@@ -665,14 +665,23 @@
   function renderMermaid(container) {
     const sourceNodes = Array.from(container.querySelectorAll("[data-mermaid-source]"));
     if (!sourceNodes.length) return;
+    const diagrams = sourceNodes.map((node) => node.closest(".markdown-diagram")).filter(Boolean);
+    // Mermaid 依赖可见布局测量文本；渲染期间保留布局，只隐藏视觉内容。
+    diagrams.forEach((diagram) => diagram.classList.add("is-rendering"));
     loadMermaid().then((mermaid) => {
       mermaid.initialize({ startOnLoad: false, securityLevel: "strict", suppressErrorRendering: true });
       sourceNodes.forEach((node) => node.classList.add("mermaid"));
       return mermaid.run({ nodes: sourceNodes });
     }).then(() => {
-      sourceNodes.forEach((node) => node.closest(".markdown-diagram")?.classList.add("is-rendered"));
+      diagrams.forEach((diagram) => {
+        diagram.classList.remove("is-rendering");
+        diagram.classList.add("is-rendered");
+      });
     }).catch(() => {
-      sourceNodes.forEach((node) => node.closest(".markdown-diagram")?.classList.add("is-render-error"));
+      diagrams.forEach((diagram) => {
+        diagram.classList.remove("is-rendering");
+        diagram.classList.add("is-render-error");
+      });
     });
   }
 
