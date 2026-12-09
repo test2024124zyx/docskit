@@ -793,6 +793,7 @@ pre code { padding: 0; color: inherit; font: inherit; background: transparent; }
   function renderDocument(documentData, scrollPosition) {
     window.DocsKitApi?.unmount();
     window.DocsKitViewer?.close?.();
+    window.DocsKitFind?.close?.();
     state.failedDocument = null;
     state.currentDocument = documentData;
     renderBreadcrumb(documentData);
