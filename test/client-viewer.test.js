@@ -38,7 +38,7 @@ test("代码块支持折叠和全屏预览", () => {
     actions.querySelector('[data-action="code-fullscreen"]').click();
     const overlay = window.document.querySelector(".media-lightbox");
     assert.equal(overlay.hidden, false);
-    assert.ok(overlay.querySelector(".media-lightbox__content--code .markdown-code__pre"));
+    assert.ok(overlay.querySelector(".media-lightbox__stage--code .markdown-code__pre"));
     overlay.querySelector(".media-lightbox__close").click();
     assert.equal(overlay.hidden, true);
   } finally { dom.window.close(); }
@@ -54,28 +54,51 @@ test("图片支持灯箱和前后切换", () => {
     const overlay = window.document.querySelector(".media-lightbox");
     assert.equal(overlay.hidden, false);
     assert.match(overlay.querySelector("img").src, /a\.png$/);
+    assert.equal(overlay.querySelector(".media-lightbox__counter").textContent, "1 / 2");
     overlay.querySelector(".media-lightbox__nav--next").click();
     assert.match(overlay.querySelector("img").src, /b\.png$/);
+    assert.equal(overlay.querySelector(".media-lightbox__counter").textContent, "2 / 2");
     overlay.querySelector(".media-lightbox__close").click();
     assert.equal(overlay.hidden, true);
   } finally { dom.window.close(); }
 });
 
-test("视频和 Mermaid 图表可打开预览", () => {
+test("图片查看器支持缩放、重置与键盘操作", () => {
+  const dom = mount();
+  try {
+    const { window } = dom;
+    window.DocsKitViewer.enhance(window.document.getElementById("article"));
+    window.document.querySelector(".markdown-body img").dispatchEvent(new window.MouseEvent("click", { bubbles: true, cancelable: true }));
+    const overlay = window.document.querySelector(".media-lightbox");
+    const canvas = overlay.querySelector(".media-lightbox__canvas");
+    overlay.querySelector('[aria-label="放大"]').click();
+    assert.match(canvas.style.transform, /scale\(1\.25\)/);
+    assert.equal(overlay.querySelector(".media-lightbox__zoom-value").textContent, "125%");
+    overlay.querySelector('[aria-label="放大"]').click();
+    assert.match(canvas.style.transform, /scale\(1\.5\)/);
+    overlay.querySelector('[aria-label="重置缩放"]').click();
+    assert.match(canvas.style.transform, /scale\(1\)$/);
+    assert.equal(overlay.querySelector(".media-lightbox__zoom-value").textContent, "100%");
+    window.document.dispatchEvent(new window.KeyboardEvent("keydown", { key: "+", bubbles: true }));
+    assert.match(canvas.style.transform, /scale\(1\.25\)/);
+  } finally { dom.window.close(); }
+});
+
+test("视频保留原生控件，Mermaid 图表可预览和下载", () => {
   const dom = mount();
   try {
     const { window } = dom;
     window.URL.createObjectURL = () => "blob:diagram";
     window.URL.revokeObjectURL = () => {};
-    window.DocsKitViewer.enhance(window.document.getElementById("article"));
-    window.document.querySelector(".media-expand-button").click();
-    const overlay = window.document.querySelector(".media-lightbox");
-    assert.match(overlay.querySelector("video").src, /v\.mp4$/);
-    overlay.querySelector(".media-lightbox__close").click();
-    overlay.querySelector("svg");
+    const article = window.document.getElementById("article");
+    window.DocsKitViewer.enhance(article);
+    // 视频依赖浏览器原生 controls 的全屏能力，不额外注入按钮。
+    assert.equal(article.querySelector(".media-expand-button"), null);
     window.document.querySelector(".markdown-diagram svg").dispatchEvent(new window.MouseEvent("click", { bubbles: true, cancelable: true }));
+    const overlay = window.document.querySelector(".media-lightbox");
     assert.equal(overlay.hidden, false);
-    assert.ok(overlay.querySelector(".media-lightbox__content svg"));
+    assert.ok(overlay.querySelector(".media-lightbox__canvas svg"));
     assert.equal(overlay.querySelector(".media-lightbox__download").hidden, false);
+    assert.match(overlay.querySelector(".media-lightbox__download").href, /^blob:/);
   } finally { dom.window.close(); }
 });

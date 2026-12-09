@@ -1,4 +1,4 @@
-/* 图片、图表与视频预览，以及代码块全屏和折叠。 */
+/* 图片与图表查看器：缩放、拖动、切换、下载；视频继续使用原生控件。 */
 (function (root, factory) {
   const api = factory(root);
   if (typeof module === "object" && module.exports) module.exports = api;
@@ -6,10 +6,25 @@
 })(typeof window === "undefined" ? globalThis : window, function (root) {
   "use strict";
   let overlay = null;
+  let stage = null;
+  let canvas = null;
+  let titleElement = null;
+  let downloadElement = null;
+  let counterElement = null;
+  let zoomGroup = null;
+  let zoomValue = null;
+  let prevButton = null;
+  let nextButton = null;
+  let hintElement = null;
+  let closeButton = null;
   let state = null;
   let trigger = null;
-  let closeButton = null;
   let keyHandler = null;
+  let scale = 1;
+  let offsetX = 0;
+  let offsetY = 0;
+  let dragging = false;
+  let dragStart = null;
 
   function icon(name) {
     return root.iconSvg ? root.iconSvg(name, "code-viewer-icon") : "";
@@ -33,39 +48,125 @@
     panel.className = "media-lightbox__panel";
     const toolbar = element("div");
     toolbar.className = "media-lightbox__toolbar";
-    const title = element("span");
-    title.className = "media-lightbox__title";
-    const download = element("a");
-    download.className = "media-lightbox__download";
-    download.textContent = "下载";
-    download.hidden = true;
+    titleElement = element("span");
+    titleElement.className = "media-lightbox__title";
+    counterElement = element("span");
+    counterElement.className = "media-lightbox__counter";
+    counterElement.hidden = true;
+    zoomGroup = element("div");
+    zoomGroup.className = "media-lightbox__zoom";
+    const zoomOut = element("button");
+    zoomOut.type = "button";
+    zoomOut.className = "media-lightbox__zoom-button";
+    zoomOut.setAttribute("aria-label", "缩小");
+    zoomOut.textContent = "−";
+    zoomOut.addEventListener("click", () => setZoom(scale - 0.25));
+    zoomValue = element("span");
+    zoomValue.className = "media-lightbox__zoom-value";
+    zoomValue.textContent = "100%";
+    const zoomIn = element("button");
+    zoomIn.type = "button";
+    zoomIn.className = "media-lightbox__zoom-button";
+    zoomIn.setAttribute("aria-label", "放大");
+    zoomIn.textContent = "+";
+    zoomIn.addEventListener("click", () => setZoom(scale + 0.25));
+    const zoomReset = element("button");
+    zoomReset.type = "button";
+    zoomReset.className = "media-lightbox__zoom-button";
+    zoomReset.setAttribute("aria-label", "重置缩放");
+    zoomReset.textContent = "1:1";
+    zoomReset.addEventListener("click", resetZoom);
+    zoomGroup.append(zoomOut, zoomValue, zoomIn, zoomReset);
+    downloadElement = element("a");
+    downloadElement.className = "media-lightbox__download";
+    downloadElement.textContent = "下载";
+    downloadElement.hidden = true;
     closeButton = element("button");
     closeButton.type = "button";
     closeButton.className = "media-lightbox__close";
     closeButton.setAttribute("aria-label", "关闭预览");
     closeButton.textContent = "×";
     closeButton.addEventListener("click", close);
-    toolbar.append(title, download, closeButton);
+    toolbar.append(titleElement, counterElement, zoomGroup, downloadElement, closeButton);
 
-    const content = element("div");
-    content.className = "media-lightbox__content";
-    const prev = element("button");
-    prev.type = "button";
-    prev.className = "media-lightbox__nav media-lightbox__nav--prev";
-    prev.setAttribute("aria-label", "上一个");
-    prev.textContent = "‹";
-    prev.addEventListener("click", () => step(-1));
-    const next = element("button");
-    next.type = "button";
-    next.className = "media-lightbox__nav media-lightbox__nav--next";
-    next.setAttribute("aria-label", "下一个");
-    next.textContent = "›";
-    next.addEventListener("click", () => step(1));
-
-    panel.append(toolbar, content, prev, next);
+    stage = element("div");
+    stage.className = "media-lightbox__stage";
+    canvas = element("div");
+    canvas.className = "media-lightbox__canvas";
+    stage.append(canvas);
+    prevButton = element("button");
+    prevButton.type = "button";
+    prevButton.className = "media-lightbox__nav media-lightbox__nav--prev";
+    prevButton.setAttribute("aria-label", "上一个");
+    prevButton.textContent = "‹";
+    prevButton.addEventListener("click", () => step(-1));
+    nextButton = element("button");
+    nextButton.type = "button";
+    nextButton.className = "media-lightbox__nav media-lightbox__nav--next";
+    nextButton.setAttribute("aria-label", "下一个");
+    nextButton.textContent = "›";
+    nextButton.addEventListener("click", () => step(1));
+    hintElement = element("div");
+    hintElement.className = "media-lightbox__hint";
+    hintElement.textContent = "Esc 关闭 · ← → 切换 · + / − 缩放 · 双击放大";
+    panel.append(toolbar, stage, prevButton, nextButton, hintElement);
     overlay.append(backdrop, panel);
     root.document.body.append(overlay);
+
+    stage.addEventListener("wheel", (event) => {
+      if (!isZoomable()) return;
+      event.preventDefault();
+      setZoom(scale + (event.deltaY < 0 ? 0.25 : -0.25));
+    }, { passive: false });
+    stage.addEventListener("dblclick", () => {
+      if (isZoomable()) setZoom(scale > 1 ? 1 : 2);
+    });
+    stage.addEventListener("pointerdown", (event) => {
+      if (!isZoomable() || scale <= 1) return;
+      dragging = true;
+      dragStart = { x: event.clientX - offsetX, y: event.clientY - offsetY };
+      canvas.classList.add("is-dragging");
+      stage.setPointerCapture?.(event.pointerId);
+    });
+    stage.addEventListener("pointermove", (event) => {
+      if (!dragging) return;
+      offsetX = event.clientX - dragStart.x;
+      offsetY = event.clientY - dragStart.y;
+      applyTransform();
+    });
+    const endDrag = () => {
+      dragging = false;
+      dragStart = null;
+      canvas.classList.remove("is-dragging");
+    };
+    stage.addEventListener("pointerup", endDrag);
+    stage.addEventListener("pointercancel", endDrag);
     return overlay;
+  }
+
+  function isZoomable() {
+    return state?.type === "image" || state?.type === "mermaid";
+  }
+
+  function applyTransform() {
+    if (!canvas) return;
+    canvas.style.transform = `translate(${offsetX}px, ${offsetY}px) scale(${scale})`;
+    if (zoomValue) zoomValue.textContent = `${Math.round(scale * 100)}%`;
+    stage.classList.toggle("is-zoomed", scale > 1);
+  }
+
+  function resetZoom() {
+    scale = 1;
+    offsetX = 0;
+    offsetY = 0;
+    applyTransform();
+  }
+
+  function setZoom(value) {
+    const next = Math.min(4, Math.max(1, Math.round(value * 100) / 100));
+    scale = next;
+    if (next <= 1) { offsetX = 0; offsetY = 0; }
+    applyTransform();
   }
 
   function downloadName(value, fallback) {
@@ -76,58 +177,54 @@
   }
 
   function render() {
-    const content = overlay.querySelector(".media-lightbox__content");
-    const title = overlay.querySelector(".media-lightbox__title");
-    const download = overlay.querySelector(".media-lightbox__download");
-    const prev = overlay.querySelector(".media-lightbox__nav--prev");
-    const next = overlay.querySelector(".media-lightbox__nav--next");
-    content.replaceChildren();
-    content.className = "media-lightbox__content";
-    download.hidden = true;
-    download.removeAttribute("href");
-    download.removeAttribute("download");
-    title.textContent = state?.title || "";
+    canvas.replaceChildren();
+    canvas.className = "media-lightbox__canvas";
+    stage.className = "media-lightbox__stage";
+    resetZoom();
+    titleElement.textContent = state?.title || "";
+    downloadElement.hidden = true;
+    downloadElement.removeAttribute("href");
+    downloadElement.removeAttribute("download");
+    counterElement.hidden = true;
+    zoomGroup.hidden = true;
+    prevButton.hidden = true;
+    nextButton.hidden = true;
+    hintElement.hidden = true;
 
     if (state?.type === "image" && state.images?.length) {
       const image = root.document.createElement("img");
       image.src = state.images[state.index].currentSrc || state.images[state.index].src;
       image.alt = state.images[state.index].alt || "";
-      content.append(image);
-      download.href = image.src;
-      download.download = downloadName(image.src, "image");
-      download.hidden = false;
+      image.draggable = false;
+      canvas.append(image);
+      titleElement.textContent = image.alt || "图片预览";
+      downloadElement.href = image.src;
+      downloadElement.download = downloadName(image.src, "image");
+      downloadElement.hidden = false;
+      zoomGroup.hidden = false;
+      hintElement.hidden = false;
       const multiple = state.images.length > 1;
-      prev.hidden = !multiple;
-      next.hidden = !multiple;
-    } else if (state?.type === "video") {
-      const video = root.document.createElement("video");
-      video.src = state.src;
-      video.controls = true;
-      video.playsInline = true;
-      content.append(video);
-      download.href = state.src;
-      download.download = downloadName(state.src, "video");
-      download.hidden = false;
-      prev.hidden = true;
-      next.hidden = true;
+      counterElement.hidden = !multiple;
+      counterElement.textContent = multiple ? `${state.index + 1} / ${state.images.length}` : "";
+      prevButton.hidden = !multiple;
+      nextButton.hidden = !multiple;
     } else if (state?.type === "mermaid" && state.svg) {
       const clone = state.svg.cloneNode(true);
       clone.removeAttribute("width");
       clone.removeAttribute("height");
-      content.append(clone);
+      canvas.append(clone);
       const source = `<?xml version="1.0" encoding="UTF-8"?>\n${new XMLSerializer().serializeToString(state.svg)}`;
       const blob = new Blob([source], { type: "image/svg+xml;charset=utf-8" });
-      download.href = URL.createObjectURL(blob);
-      download.download = "diagram.svg";
-      download.hidden = false;
-      state.objectUrl = download.href;
-      prev.hidden = true;
-      next.hidden = true;
+      downloadElement.href = URL.createObjectURL(blob);
+      downloadElement.download = "diagram.svg";
+      downloadElement.hidden = false;
+      state.objectUrl = downloadElement.href;
+      zoomGroup.hidden = false;
+      hintElement.hidden = false;
     } else if (state?.type === "code" && state.node) {
-      content.classList.add("media-lightbox__content--code");
-      content.append(state.node.cloneNode(true));
-      prev.hidden = true;
-      next.hidden = true;
+      stage.classList.add("media-lightbox__stage--code");
+      canvas.classList.add("media-lightbox__canvas--code");
+      canvas.append(state.node.cloneNode(true));
     }
   }
 
@@ -149,6 +246,9 @@
       if (event.key === "Escape") close();
       else if (event.key === "ArrowLeft") step(-1);
       else if (event.key === "ArrowRight") step(1);
+      else if (event.key === "+" || event.key === "=") { event.preventDefault(); if (isZoomable()) setZoom(scale + 0.25); }
+      else if (event.key === "-") { event.preventDefault(); if (isZoomable()) setZoom(scale - 0.25); }
+      else if (event.key === "0") { if (isZoomable()) resetZoom(); }
     };
     root.document.addEventListener("keydown", keyHandler);
   }
@@ -173,23 +273,15 @@
     open({ type: "mermaid", svg, title: "图表预览", trigger: triggerElement || svg });
   }
 
-  function openVideo(video) {
-    open({ type: "video", src: video.currentSrc || video.src, title: video.getAttribute("aria-label") || "视频预览", trigger: video });
-  }
-
   function openCode(block, triggerElement) {
     const source = block.querySelector(".markdown-code__pre") || block;
     const label = block.querySelector(".code-header span")?.textContent || "代码预览";
     open({ type: "code", node: source, title: label, trigger: triggerElement || block });
   }
 
-  function enableImages(article) {
-    for (const image of article.querySelectorAll(".markdown-body img")) image.classList.add("is-zoomable");
-  }
-
   function enhance(article) {
     if (!article) return;
-    enableImages(article);
+    for (const image of article.querySelectorAll(".markdown-body img")) image.classList.add("is-zoomable");
     for (const block of article.querySelectorAll(".markdown-body .code-block")) {
       const header = block.querySelector(".code-header");
       if (!header || header.querySelector(".code-viewer-actions")) continue;
@@ -220,18 +312,6 @@
       });
       actions.append(full, collapse);
       header.append(actions);
-    }
-    for (const figure of article.querySelectorAll("figure.markdown-media")) {
-      const video = figure.querySelector("video.markdown-media__player");
-      if (!video || figure.querySelector(".media-expand-button")) continue;
-      const button = root.document.createElement("button");
-      button.type = "button";
-      button.className = "media-expand-button";
-      button.setAttribute("aria-label", "全屏播放视频");
-      button.title = "全屏播放视频";
-      button.innerHTML = icon("maximize");
-      button.addEventListener("click", () => openVideo(video));
-      figure.append(button);
     }
   }
 
