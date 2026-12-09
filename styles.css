@@ -726,3 +726,41 @@ body[data-theme="dark"] .swatch--ink { color: #fff; }
   .content-wrap { --space-page: 16px; }
   .search-footer { gap: 12px; padding: 10px 12px; }
 }
+
+/* 打印与导出 PDF：隐藏导航和交互控件，正文、代码与表格适合纸张输出。 */
+@media print {
+  @page { margin: 16mm 14mm; }
+  html, body { background: #fff !important; color: #000 !important; }
+  body { font-size: 12pt; }
+  h1 { max-width: none !important; }
+  .topbar, .sidebar, .toc, .mobile-toc, .mobile-overlay, .page-toolbar, .site-status,
+  .doc-footer, .doc-pagination, .search-modal, .toast-region, .skip-link,
+  .api-toolbar-host, .api-history-overlay, .api-history-drawer, .api-result-card { display: none !important; }
+  .workspace { display: block !important; padding-top: 0 !important; }
+  .main-content { display: block !important; }
+  .content-wrap { max-width: none !important; margin: 0 !important; padding: 0 !important; }
+  .api-reference { margin: 24px 0 0 !important; padding: 0 !important; background: #fff !important; border: 0 !important; box-shadow: none !important; }
+  .doc-header { border-bottom: 0; padding-bottom: 10px; margin-bottom: 16px; }
+  .section-kicker, .doc-meta, .lead, .doc-description { color: #333 !important; }
+  h1, h2, h3, h4, h5, h6 { color: #000 !important; break-after: avoid; }
+  .markdown-body, .markdown-body p, .markdown-body li, .markdown-body blockquote,
+  .markdown-body td, .markdown-body th, .markdown-body :is(h1, h2, h3, h4, h5, h6) { max-width: none !important; color: #000 !important; }
+  .markdown-body a { color: #000 !important; text-decoration: underline; }
+  a[href^="http"]::after { content: " (" attr(href) ")"; color: #555; font-size: 90%; word-break: break-all; }
+  .code-block { background: #fff !important; border: 1px solid #ccc !important; break-inside: avoid; }
+  .markdown-code__pre { display: block !important; overflow: visible !important; background: #fff !important; }
+  .markdown-code__content { color: #111 !important; white-space: pre-wrap !important; overflow-wrap: anywhere !important; }
+  .markdown-code__line { min-width: 0 !important; white-space: pre-wrap !important; }
+  .markdown-code__pre--line-numbers .markdown-code__line::before { color: #777 !important; border-color: #ddd !important; }
+  .code-header, .api-code-header { background: #f3f4f6 !important; color: #333 !important; border-color: #ddd !important; }
+  .markdown-code__content [class^="hljs-"] { color: #222 !important; background: transparent !important; font-style: normal !important; font-weight: normal !important; }
+  .copy-button, .heading-copy, .page-action, .api-history-summary-action,
+  .api-request-url-action, .try-out, .execute, .opblock-control-arrow,
+  .view-line-link.copy-to-clipboard, .download-contents { display: none !important; }
+  .api-reference .request-snippets, .api-reference .responses-wrapper, .api-reference .api-code-header { display: none !important; }
+  .api-reference .swagger-ui .opblock { break-inside: avoid; }
+  .api-reference .swagger-ui .highlight-code, .api-reference .swagger-ui .microlight { overflow: visible !important; white-space: pre-wrap !important; }
+  .markdown-table-wrap { overflow: visible !important; }
+  table, img, video, figure, blockquote { break-inside: avoid; }
+  .markdown-body table { min-width: 0 !important; }
+}

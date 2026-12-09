@@ -357,6 +357,7 @@ OpenAPI 页面中的 Try it out 默认由浏览器直连目标 API，目标未�
 | --- | --- | --- | --- |
 | :icon[file-text] | `file-text` | :icon[file] | `file` |
 | :icon[file-plus] | `file-plus` | :icon[file-code] | `file-code` |
+| :icon[file-down] | `file-down` |  |  |
 | :icon[file-markdown] | `file-markdown` | :icon[file-check] | `file-check` |
 | :icon[file-cog] | `file-cog` | :icon[file-search] | `file-search` |
 | :icon[file-heart] | `file-heart` | :icon[file-warning] | `file-warning` |
@@ -408,6 +409,7 @@ OpenAPI 页面中的 Try it out 默认由浏览器直连目标 API，目标未�
 | --- | --- | --- | --- |
 | :icon[github] | `github` | :icon[globe-2] | `globe-2` |
 | :icon[link] | `link` | :icon[download] | `download` |
+| :icon[printer] | `printer` |  |  |
 | :icon[mail] | `mail` | :icon[message-circle] | `message-circle` |
 | :icon[bell] | `bell` | :icon[user] | `user` |
 | :icon[users] | `users` | :icon[calendar] | `calendar` |

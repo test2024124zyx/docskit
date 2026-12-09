@@ -47,6 +47,8 @@
     file: '<path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8Z"/><path d="M14 2v6h6"/>',
     "file-plus": '<path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8Z"/><path d="M14 2v6h6M12 18v-6M9 15h6"/>',
     "file-code": '<path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8Z"/><path d="M14 2v6h6M10 13l-2 2 2 2M14 13l2 2-2 2"/>',
+    "file-down": '<path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8Z"/><path d="M14 2v6h6M12 18v-6M9 15l3 3 3-3"/>',
+    printer: '<path d="M6 9V2h12v7M6 18H4a2 2 0 0 1-2-2v-5a2 2 0 0 1 2-2h16a2 2 0 0 1 2 2v5a2 2 0 0 1-2 2h-2"/><rect x="6" y="14" width="12" height="8" rx="1"/>',
     // 文档和目录图标扩展，供默认策略和配置文件共同使用。
     "file-markdown": '<path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8Z"/><path d="M14 2v6h6M8 13l2 3 2-5 2 5 2-3"/>',
     "file-check": '<path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8Z"/><path d="M14 2v6h6M8 16l2 2 5-5"/>',
@@ -700,6 +702,79 @@
     });
   }
 
+  // 导出当前文档为独立 HTML：移除交互控件，资源地址转为绝对地址。
+  function exportDocumentHtml() {
+    const article = $("#doc-content");
+    if (!article) return;
+    const clone = article.cloneNode(true);
+    clone.querySelectorAll("button, .copy-button, .heading-copy, .api-reference, .document-toolbar, .page-actions, .doc-pagination").forEach((element) => element.remove());
+    // 代码组只保留当前可见面板，避免离线文件依赖切换脚本。
+    clone.querySelectorAll('[role="tablist"]').forEach((element) => element.remove());
+    clone.querySelectorAll('[role="tabpanel"][hidden]').forEach((element) => element.remove());
+    clone.querySelectorAll('[role="tabpanel"]').forEach((element) => { element.hidden = false; });
+    for (const element of clone.querySelectorAll("[src]")) {
+      const value = element.getAttribute("src");
+      if (!value || /^(?:data:|blob:|https?:)/i.test(value)) continue;
+      try { element.setAttribute("src", new URL(value, window.location.href).href); } catch { /* 保留原值 */ }
+    }
+    for (const element of clone.querySelectorAll("a[href]")) {
+      const value = element.getAttribute("href");
+      if (!value || value.startsWith("#") || /^(?:mailto:|tel:|data:)/i.test(value)) continue;
+      try { element.setAttribute("href", new URL(value, window.location.href).href); } catch { /* 保留原值 */ }
+    }
+    const titleElement = article.querySelector(".doc-header h1, .markdown-body > h1, .doc-title");
+    const title = (titleElement?.textContent || state.currentDocument?.title || document.title || "文档").trim();
+    const baseName = (state.currentPath || "document").split("/").pop().replace(/\.(?:md|markdown)$/i, "") || "document";
+    const styles = `:root { color-scheme: light; }
+* { box-sizing: border-box; }
+body { max-width: 860px; margin: 40px auto; padding: 0 24px; color: #1f2937; background: #fff; font-family: system-ui, -apple-system, "Segoe UI", "PingFang SC", "Microsoft YaHei", sans-serif; font-size: 16px; line-height: 1.75; }
+h1, h2, h3, h4, h5, h6 { color: #111827; line-height: 1.3; }
+h1 { margin: 0 0 16px; font-size: 32px; }
+h2 { margin: 40px 0 14px; font-size: 24px; }
+h3 { margin: 28px 0 12px; font-size: 20px; }
+p, ul, ol, blockquote { max-width: 100%; }
+a { color: #2563eb; }
+.doc-header { margin-bottom: 24px; padding-bottom: 20px; border-bottom: 1px solid #e5e7eb; }
+.section-kicker, .doc-meta { color: #6b7280; font-size: 12px; }
+.doc-meta { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 12px; }
+.code-block { margin: 18px 0; overflow: hidden; color: #e5e7eb; background: #0f172a; border: 1px solid #263449; border-radius: 8px; }
+.code-header { display: flex; justify-content: space-between; padding: 10px 14px; color: #9fb0c8; font: 12px ui-monospace, Consolas, monospace; background: #111c2e; border-bottom: 1px solid #263449; }
+.markdown-code__pre { margin: 0; padding: 16px; overflow-x: auto; }
+.markdown-code__content { color: #e5e7eb; font: 13px/1.6 ui-monospace, Consolas, monospace; white-space: pre; }
+.markdown-code__line { display: block; min-width: max-content; }
+.markdown-code__pre--line-numbers { counter-reset: markdown-line; }
+.markdown-code__pre--line-numbers .markdown-code__line::before { display: inline-block; min-width: 2.5em; padding-right: 12px; margin-right: 12px; color: #6b7c93; text-align: right; border-right: 1px solid #263449; content: counter(markdown-line); counter-increment: markdown-line; user-select: none; }
+.hljs-keyword, .hljs-literal, .hljs-meta { color: #f6b26b; }
+.hljs-string, .hljs-regexp { color: #9fe3a8; }
+.hljs-number { color: #8fd3ff; }
+.hljs-comment { color: #8ca69b; font-style: italic; }
+.hljs-title, .hljs-built_in { color: #d7b6ff; }
+table { width: 100%; border-collapse: collapse; margin: 18px 0; font-size: 14px; }
+th, td { padding: 8px 10px; text-align: left; border: 1px solid #e5e7eb; }
+img, video { max-width: 100%; height: auto; border-radius: 6px; }
+blockquote { margin: 18px 0; padding: 10px 16px; color: #374151; background: #f8fafc; border-left: 3px solid #93c5fd; }
+code { padding: 2px 5px; color: #1d4ed8; font-family: ui-monospace, Consolas, monospace; font-size: .9em; background: #f3f4f6; border-radius: 4px; }
+pre code { padding: 0; color: inherit; font: inherit; background: transparent; }
+.copy-button { display: none; }`;
+    const html = `<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>${escapeHtml(title)}</title>
+<style>${styles}</style>
+</head>
+<body>${clone.innerHTML}</body>
+</html>`;
+    const blob = new Blob([html], { type: "text/html;charset=utf-8" });
+    const url = URL.createObjectURL(blob);
+    const anchor = document.createElement("a");
+    anchor.href = url;
+    anchor.download = `${baseName}.html`;
+    anchor.click();
+    window.setTimeout(() => URL.revokeObjectURL(url), 1000);
+  }
+
   function renderDocument(documentData, scrollPosition) {
     window.DocsKitApi?.unmount();
     state.failedDocument = null;
@@ -852,6 +927,18 @@
         if (!expanded && state.config.sidebar?.expandMode === "accordion") collapseSiblingGroups(group);
         setGroupExpanded(group, !expanded);
       }
+    }
+
+    const printButton = event.target.closest('[data-action="print-document"]');
+    if (printButton) {
+      event.preventDefault();
+      window.print();
+    }
+
+    const exportButton = event.target.closest('[data-action="export-html"]');
+    if (exportButton) {
+      event.preventDefault();
+      exportDocumentHtml();
     }
 
     const copyButton = event.target.closest(".copy-button");

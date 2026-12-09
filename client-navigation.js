@@ -412,6 +412,22 @@
       download.innerHTML = iconSvg("download", "page-action__icon");
       actions.appendChild(download);
     }
+    const print = document.createElement("button");
+    print.type = "button";
+    print.dataset.action = "print-document";
+    print.className = "page-action";
+    print.setAttribute("aria-label", "打印或导出 PDF");
+    print.title = "打印或导出 PDF";
+    print.innerHTML = iconSvg("printer", "page-action__icon");
+    actions.appendChild(print);
+    const exportHtml = document.createElement("button");
+    exportHtml.type = "button";
+    exportHtml.dataset.action = "export-html";
+    exportHtml.className = "page-action";
+    exportHtml.setAttribute("aria-label", "导出为 HTML");
+    exportHtml.title = "导出为 HTML";
+    exportHtml.innerHTML = iconSvg("file-down", "page-action__icon");
+    actions.appendChild(exportHtml);
     if (data.apiReference) {
       const api = document.createElement("a");
       api.className = "page-action page-action--accent";

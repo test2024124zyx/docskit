@@ -292,7 +292,7 @@ test("阅读复制按钮展示进行中与成功失败反馈，重复点击不�
   } finally { release?.(); mounted.cleanup(); }
 });
 
-test("页面操作图标位于面包屑行，跟随文档切换重建并在无操作时隐藏", async () => {
+test("页面操作图标位于面包屑行，跟随文档切换重建并保留打印导出", async () => {
   const mounted = await mount({ response: (endpoint) => {
     if (!endpoint.startsWith("/api/document")) return null;
     const target = new URL(endpoint, "http://docs.test").searchParams.get("path");
@@ -319,9 +319,12 @@ test("页面操作图标位于面包屑行，跟随文档切换重建并在无�
     assert.equal(actions.children.length, 0);
     assert.equal(actions.hidden, true);
     await delay();
-    // 新文档没有 Markdown 原文与下载地址，操作区保持隐藏。
-    assert.equal(actions.children.length, 0);
-    assert.equal(actions.hidden, true);
+    // 新文档没有 Markdown 原文与下载地址，但仍保留打印和导出操作。
+    assert.equal(actions.children.length, 2);
+    assert.equal(actions.hidden, false);
+    assert.ok(actions.querySelector('[data-action="print-document"]'));
+    assert.ok(actions.querySelector('[data-action="export-html"]'));
+    assert.equal(actions.querySelector('[data-action="copy-markdown"]'), null);
   } finally { mounted.cleanup(); }
 });
 
@@ -374,6 +377,24 @@ test("键盘搜索选项关联输入框并保持可见，输入法确认不会�
     const before = requests.length;
     input.dispatchEvent(new window.KeyboardEvent("keydown", { key: "Enter", isComposing: true, bubbles: true }));
     assert.equal(requests.length, before);
+  } finally { mounted.cleanup(); }
+});
+
+test("文档支持打印和导出独立 HTML", async () => {
+  const mounted = await mount();
+  try {
+    const { document, window } = mounted;
+    let printed = 0;
+    window.print = () => { printed += 1; };
+    document.querySelector('[data-action="print-document"]').click();
+    assert.equal(printed, 1);
+    let exported = null;
+    window.URL.createObjectURL = () => "blob:docskit-export";
+    window.URL.revokeObjectURL = () => {};
+    window.HTMLAnchorElement.prototype.click = function () { exported = { href: this.href, download: this.download }; };
+    document.querySelector('[data-action="export-html"]').click();
+    assert.equal(exported.download, "intro.html");
+    assert.equal(exported.href, "blob:docskit-export");
   } finally { mounted.cleanup(); }
 });
 
