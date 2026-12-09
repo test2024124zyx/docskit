@@ -514,6 +514,54 @@ body.code-wrap .markdown-code__line { min-width: 0; white-space: pre-wrap; overf
 .library-item__main small { display: block; overflow: hidden; color: var(--text-muted); font-family: var(--font-code); font-size: 11px; text-overflow: ellipsis; white-space: nowrap; }
 .library-item__remove { width: 26px; height: 26px; padding: 0; color: var(--text-muted); background: transparent; border: 0; border-radius: 4px; cursor: pointer; }
 .library-item__remove:hover { color: var(--coral); background: var(--surface-soft); }
+/* 个人批注：选区工具条、编辑器、文档面板与正文高亮。 */
+.annotation-toolbar { position: fixed; z-index: 70; display: flex; padding: 4px; background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius-md); box-shadow: var(--shadow); }
+.annotation-toolbar[hidden] { display: none; }
+.annotation-toolbar__button { display: inline-flex; align-items: center; gap: 6px; padding: 6px 10px; color: var(--text-soft); font-size: 12px; background: transparent; border: 0; border-radius: var(--radius-sm); cursor: pointer; }
+.annotation-toolbar__button:hover { color: var(--accent-dark); background: var(--accent-pale); }
+.annotation-toolbar__button:active { transform: scale(.97); }
+.annotation-icon { width: 15px; height: 15px; }
+.annotation-editor { position: fixed; z-index: 75; width: min(340px, calc(100vw - 24px)); padding: 12px; background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius-md); box-shadow: var(--shadow); }
+.annotation-editor[hidden] { display: none; }
+.annotation-editor__quote { max-height: 64px; margin: 0 0 10px; padding: 6px 10px; overflow: auto; color: var(--text-muted); font-size: 12px; line-height: 1.6; white-space: pre-wrap; background: var(--surface-soft); border-left: 3px solid var(--accent); border-radius: 0 var(--radius-sm) var(--radius-sm) 0; }
+.annotation-editor__input { display: block; width: 100%; min-height: 96px; max-height: 240px; padding: 8px 10px; color: var(--text); font: inherit; font-size: 13px; line-height: 1.6; background: var(--surface-soft); border: 1px solid var(--border); border-radius: var(--radius-sm); resize: vertical; }
+.annotation-editor__input:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+.annotation-editor__error { margin: 8px 0 0; color: var(--coral); font-size: 12px; }
+.annotation-editor__error[hidden] { display: none; }
+.annotation-editor__footer { display: flex; align-items: center; gap: 8px; margin-top: 10px; }
+.annotation-editor__count { margin-right: auto; color: var(--text-muted); font-family: var(--font-code); font-size: 11px; }
+.annotation-editor__delete, .annotation-editor__cancel, .annotation-editor__save { padding: 5px 10px; font-size: 12px; border: 1px solid var(--border); border-radius: var(--radius-sm); cursor: pointer; }
+.annotation-editor__delete { color: var(--coral); background: transparent; }
+.annotation-editor__delete:hover { background: color-mix(in srgb, var(--coral) 10%, transparent); border-color: var(--coral); }
+.annotation-editor__cancel { color: var(--text-soft); background: var(--surface); }
+.annotation-editor__save { color: var(--action-foreground); background: var(--action-bg); border-color: var(--action-bg); }
+.annotation-editor__save:disabled { opacity: .5; cursor: default; }
+.annotation-panel { position: fixed; z-index: 60; top: calc(var(--topbar-height) + 8px); right: 20px; display: flex; flex-direction: column; width: min(360px, calc(100vw - 24px)); max-height: min(72vh, 560px); padding: 14px; background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius-md); box-shadow: var(--shadow); }
+.annotation-panel[hidden] { display: none; }
+.annotation-panel__header { display: flex; align-items: center; gap: 8px; margin-bottom: 10px; }
+.annotation-panel__title { font-size: 13px; }
+.annotation-panel__count { color: var(--text-muted); font-family: var(--font-code); font-size: 11px; }
+.annotation-panel__close { width: 28px; height: 28px; margin-left: auto; padding: 0; color: var(--text-muted); font-size: 18px; line-height: 1; background: transparent; border: 1px solid var(--border); border-radius: var(--radius-sm); cursor: pointer; }
+.annotation-panel__notice { margin: 0 0 8px; padding: 6px 8px; color: var(--coral); font-size: 11px; background: color-mix(in srgb, var(--coral) 8%, transparent); border-radius: var(--radius-sm); }
+.annotation-panel__notice[hidden] { display: none; }
+.annotation-panel__list { display: grid; gap: 6px; min-height: 0; overflow: auto; }
+.annotation-panel__empty { margin: 4px 0; color: var(--text-muted); font-size: 12px; line-height: 1.7; }
+.annotation-item { display: flex; align-items: stretch; gap: 4px; padding: 8px; background: var(--surface-soft); border: 1px solid transparent; border-radius: var(--radius-sm); }
+.annotation-item:hover { border-color: var(--border); }
+.annotation-item__main { display: flex; flex: 1; flex-direction: column; gap: 3px; min-width: 0; padding: 0; text-align: left; background: transparent; border: 0; cursor: pointer; }
+.annotation-item__quote { overflow: hidden; color: var(--text-soft); font-size: 12px; line-height: 1.5; text-overflow: ellipsis; white-space: nowrap; }
+.annotation-item__quote::before { content: "“"; }
+.annotation-item__quote::after { content: "”"; }
+.annotation-item__note { display: -webkit-box; overflow: hidden; color: var(--text); font-size: 12px; line-height: 1.6; -webkit-box-orient: vertical; -webkit-line-clamp: 3; }
+.annotation-item__meta { display: flex; gap: 8px; color: var(--text-muted); font-size: 11px; }
+.annotation-item__status.is-missing { color: var(--coral); }
+.annotation-item__delete { align-self: flex-start; width: 24px; height: 24px; padding: 0; color: var(--text-muted); font-size: 14px; line-height: 1; background: transparent; border: 0; border-radius: 4px; cursor: pointer; }
+.annotation-item__delete:hover { color: var(--coral); background: color-mix(in srgb, var(--coral) 10%, transparent); }
+.annotation-highlight { padding: 0 1px; color: inherit; background: color-mix(in srgb, var(--yellow) 30%, transparent); border-bottom: 2px solid color-mix(in srgb, var(--yellow) 62%, transparent); border-radius: 2px; cursor: pointer; transition: background var(--motion-fast); }
+.annotation-highlight:hover, .annotation-highlight.is-current { background: color-mix(in srgb, var(--yellow) 48%, transparent); }
+.annotation-highlight:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+.page-action[data-action="open-annotations"] { position: relative; }
+.annotation-count { position: absolute; top: -5px; right: -5px; display: grid; place-items: center; min-width: 16px; height: 16px; padding: 0 4px; color: var(--action-foreground); font-family: var(--font-code); font-size: 9px; line-height: 1; background: var(--accent); border: 1px solid var(--surface); border-radius: 999px; }
 /* 图片与图表查看器：沉浸式深色全屏，顶部悬浮图标工具条，不渲染白色弹窗面板。 */
 .media-lightbox {
   --viewer-edge-x: 48px;
@@ -829,6 +877,8 @@ mark.find-highlight.is-current { background: var(--yellow); }
   .media-lightbox__nav { width: 34px; height: 52px; }
   .media-lightbox__nav--prev { left: 6px; }
   .media-lightbox__nav--next { right: 6px; }
+  /* 批注面板在移动端改为底部抽屉，编辑器宽度由统一的 min() 约束保持可读。 */
+  .annotation-panel { top: auto; right: 12px; bottom: max(12px, env(safe-area-inset-bottom)); left: 12px; width: auto; max-height: 60vh; }
 }
 
 @media (max-width: 380px) {
@@ -876,8 +926,10 @@ mark.find-highlight.is-current { background: var(--yellow); }
   .copy-button, .heading-copy, .page-action, .api-history-summary-action,
   .api-request-url-action, .try-out, .execute, .opblock-control-arrow,
   .view-line-link.copy-to-clipboard, .download-contents,
-  .media-lightbox, .code-viewer-actions, .find-bar { display: none !important; }
-  mark.find-highlight { background: transparent !important; color: inherit !important; }
+  .media-lightbox, .code-viewer-actions, .find-bar,
+  .annotation-toolbar, .annotation-editor, .annotation-panel { display: none !important; }
+  mark.find-highlight, mark.annotation-highlight { background: transparent !important; color: inherit !important; }
+  mark.annotation-highlight { border-bottom: 0 !important; }
   .api-reference .request-snippets, .api-reference .responses-wrapper, .api-reference .api-code-header { display: none !important; }
   .api-reference .swagger-ui .opblock { break-inside: avoid; }
   .api-reference .swagger-ui .highlight-code, .api-reference .swagger-ui .microlight { overflow: visible !important; white-space: pre-wrap !important; }

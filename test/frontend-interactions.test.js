@@ -34,7 +34,7 @@ async function mount({ response, width = 1200, site = {}, health, api } = {}) {
         : { results: [{ path: "guide/api.md", title: "接口", snippet: "认证接口" }] };
     return { ok: true, status: 200, json: async () => payload };
   };
-  for (const file of ["search-core.js", "code-block-core.js", "client-search.js", "client-navigation.js", "document-view.js", "script.js"]) {
+  for (const file of ["search-core.js", "code-block-core.js", "client-search.js", "client-navigation.js", "document-view.js", "client-annotation.js", "script.js"]) {
     if (fs.existsSync(path.join(root, file))) vm.runInContext(fs.readFileSync(path.join(root, file), "utf8"), dom.getInternalVMContext(), { filename: pathToFileURL(path.join(root, file)).href });
   }
   for (let attempt = 0; attempt < 30 && !window.document.querySelector("#doc-page"); attempt += 1) await delay();
@@ -319,11 +319,12 @@ test("页面操作图标位于面包屑行，跟随文档切换重建并保留�
     assert.equal(actions.children.length, 0);
     assert.equal(actions.hidden, true);
     await delay();
-    // 新文档没有 Markdown 原文与下载地址，但仍保留打印和导出操作。
-    assert.equal(actions.children.length, 2);
+    // 新文档没有 Markdown 原文与下载地址，但仍保留打印、导出和批注入口。
+    assert.equal(actions.children.length, 3);
     assert.equal(actions.hidden, false);
     assert.ok(actions.querySelector('[data-action="print-document"]'));
     assert.ok(actions.querySelector('[data-action="export-html"]'));
+    assert.ok(actions.querySelector('[data-action="open-annotations"]'));
     assert.equal(actions.querySelector('[data-action="copy-markdown"]'), null);
   } finally { mounted.cleanup(); }
 });
@@ -388,13 +389,21 @@ test("文档支持打印和导出独立 HTML", async () => {
     window.print = () => { printed += 1; };
     document.querySelector('[data-action="print-document"]').click();
     assert.equal(printed, 1);
+    // 本机批注高亮不应混入导出的离线 HTML，原文文本保持不变。
+    window.DocsKitAnnotation.addAnnotation({ path: "guide/intro.md", quote: "正文", prefix: "", suffix: "", start: 2, end: 4, note: "导出批注" });
+    assert.ok(document.querySelector(".annotation-highlight"));
     let exported = null;
-    window.URL.createObjectURL = () => "blob:docskit-export";
+    let exportedBlob = null;
+    window.URL.createObjectURL = (blob) => { exportedBlob = blob; return "blob:docskit-export"; };
     window.URL.revokeObjectURL = () => {};
     window.HTMLAnchorElement.prototype.click = function () { exported = { href: this.href, download: this.download }; };
     document.querySelector('[data-action="export-html"]').click();
     assert.equal(exported.download, "intro.html");
     assert.equal(exported.href, "blob:docskit-export");
+    const exportedHtml = await exportedBlob.text();
+    assert.equal(exportedHtml.includes("annotation-highlight"), false);
+    assert.match(exportedHtml, /正文/);
+    assert.ok(document.querySelector(".annotation-highlight"));
   } finally { mounted.cleanup(); }
 });
 
@@ -634,6 +643,23 @@ test("主脚本暴露统一图标函数，代码块与图片查看器渲染真�
       assert.match(overlay.querySelector(`[aria-label="${label}"]`).innerHTML, /<svg[^>]*class="media-lightbox__icon"/, `${label} 图标缺失`);
     }
     overlay.querySelector(".media-lightbox__close").click();
+  } finally { mounted.cleanup(); }
+});
+
+test("文档操作区提供个人批注入口并可打开面板", async () => {
+  const mounted = await mount();
+  try {
+    const { document } = mounted;
+    const button = document.querySelector('#page-actions [data-action="open-annotations"]');
+    assert.ok(button);
+    assert.equal(button.getAttribute("aria-label"), "文档批注");
+    assert.ok(button.querySelector("svg.page-action__icon"));
+    button.click();
+    const panel = document.querySelector(".annotation-panel");
+    assert.equal(panel.hidden, false);
+    assert.match(panel.textContent, /选中正文文字即可添加批注/);
+    document.querySelector(".annotation-panel__close").click();
+    assert.equal(panel.hidden, true);
   } finally { mounted.cleanup(); }
 });
 

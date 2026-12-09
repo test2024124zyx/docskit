@@ -393,6 +393,7 @@ OpenAPI 页面中的 Try it out 默认由浏览器直连目标 API，目标未�
 | 预览 | 名称 | 预览 | 名称 |
 | --- | --- | --- | --- |
 | :icon[mouse-pointer-2] | `mouse-pointer-2` | :icon[pencil-line] | `pencil-line` |
+| :icon[sticky-note] | `sticky-note` |  |  |
 | :icon[zap] | `zap` | :icon[monitor] | `monitor` |
 | :icon[smartphone] | `smartphone` | :icon[map] | `map` |
 | :icon[megaphone] | `megaphone` | :icon[pin] | `pin` |

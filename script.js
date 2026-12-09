@@ -83,6 +83,7 @@
     braces: '<path d="M8 3H7a2 2 0 0 0-2 2v3a2 2 0 0 1-2 2 2 2 0 0 1 2 2v3a2 2 0 0 0 2 2h1M16 3h1a2 2 0 0 1 2 2v3a2 2 0 0 0 2 2 2 2 0 0 0-2 2v3a2 2 0 0 1-2 2h-1"/>',
     "mouse-pointer-2": '<path d="m4 4 6.9 16.4 2.2-6.4 6.4-2.2Z"/><path d="m13 13 6 6"/>',
     "pencil-line": '<path d="m12 20 9-9-3-3-9 9-1 4Z"/><path d="m15 5 3 3M4 4h6M4 8h4M4 12h4"/>',
+    "sticky-note": '<path d="M16 3H5a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h11l5-5V5a2 2 0 0 0-2-2Z"/><path d="M15 21v-5a1 1 0 0 1 1-1h5"/>',
     zap: '<path d="M4 14a1 1 0 0 1-.78-1.63l9-11A1 1 0 0 1 14 2v7h6a1 1 0 0 1 .78 1.63l-9 11A1 1 0 0 1 10 21v-7Z"/>',
     settings: '<path d="M12 15.5a3.5 3.5 0 1 0 0-7 3.5 3.5 0 0 0 0 7Z"/><path d="m19.4 15 .1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.8 1.8 0 0 0-3.1 1.3v.2a2 2 0 1 1-4 0v-.2a1.8 1.8 0 0 0-3.1-1.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1A1.8 1.8 0 0 0 2.3 12a1.8 1.8 0 0 0 1.3-3.1l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1A1.8 1.8 0 0 0 9.5 4.8v-.2a2 2 0 1 1 4 0v.2a1.8 1.8 0 0 0 3.1 1.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1A1.8 1.8 0 0 0 20.7 12a1.8 1.8 0 0 0-1.3 3Z"/>',
     database: '<ellipse cx="12" cy="5" rx="9" ry="3"/><path d="M3 5v14c0 1.66 4.03 3 9 3s9-1.34 9-3V5"/><path d="M3 12c0 1.66 4.03 3 9 3s9-1.34 9-3"/>',
@@ -733,6 +734,10 @@
     if (!article) return;
     const clone = article.cloneNode(true);
     clone.querySelectorAll("button, .copy-button, .heading-copy, .api-reference, .document-toolbar, .page-actions, .doc-pagination").forEach((element) => element.remove());
+    // 批注是读者本机笔记，导出离线 HTML 时还原为原文文本。
+    clone.querySelectorAll(".annotation-highlight").forEach((mark) => {
+      mark.parentNode?.replaceChild(document.createTextNode(mark.textContent || ""), mark);
+    });
     // 代码组只保留当前可见面板，避免离线文件依赖切换脚本。
     clone.querySelectorAll('[role="tablist"]').forEach((element) => element.remove());
     clone.querySelectorAll('[role="tabpanel"][hidden]').forEach((element) => element.remove());
@@ -804,6 +809,7 @@ pre code { padding: 0; color: inherit; font: inherit; background: transparent; }
     window.DocsKitApi?.unmount();
     window.DocsKitViewer?.close?.();
     window.DocsKitFind?.close?.();
+    window.DocsKitAnnotation?.teardown?.();
     state.failedDocument = null;
     state.currentDocument = documentData;
     renderBreadcrumb(documentData);
@@ -815,7 +821,9 @@ pre code { padding: 0; color: inherit; font: inherit; background: transparent; }
     renderMermaid(article);
     highlightCodeBlocks(article);
     window.DocsKitViewer?.enhance?.(article);
+    window.DocsKitAnnotation?.enhance?.(article, documentData.path);
     navigation.renderReadingTools(documentData);
+    window.DocsKitAnnotation?.renderActions?.($("#page-actions"), documentData.path);
     window.DocsKitLibrary?.recordVisit?.({ path: documentData.path, title: documentData.title });
     renderToc(documentData.headings);
     setActiveNav(documentData.path);
