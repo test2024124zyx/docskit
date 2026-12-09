@@ -591,6 +591,7 @@
     }
     const links = (Array.isArray(topbar.links) ? topbar.links : []).filter((link) => link && typeof link === "object");
     links.forEach((link) => appendTopbarLink(actions, link));
+    window.DocsKitLibrary?.renderTopbar?.(actions);
     window.DocsKitReading?.renderTopbar?.(actions);
     if (topbar.themeToggle !== false) {
       const theme = document.createElement("button");
@@ -801,6 +802,7 @@ pre code { padding: 0; color: inherit; font: inherit; background: transparent; }
     renderMermaid(article);
     highlightCodeBlocks(article);
     navigation.renderReadingTools(documentData);
+    window.DocsKitLibrary?.recordVisit?.({ path: documentData.path, title: documentData.title });
     renderToc(documentData.headings);
     setActiveNav(documentData.path);
     observeHeadings();
@@ -985,6 +987,9 @@ pre code { padding: 0; color: inherit; font: inherit; background: transparent; }
     if (pathValue === state.currentPath && !state.failedDocument) navigation.restoreReadingPosition(event.state?.docskitScroll, window.location.hash);
     else loadDocument(pathValue, false, window.location.hash, event.state?.docskitScroll);
   });
+
+  // 收藏/最近浏览等模块通过该入口复用站内导航。
+  window.DocsKitNavigate = (path, hash = "") => loadDocument(path, true, hash);
 
   (async function bootstrap() {
     initializeTheme();

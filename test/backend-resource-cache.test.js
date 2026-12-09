@@ -18,6 +18,7 @@ test("应用和 vendor 代码每次使用前重新验证，发布更新后相同
     ["/client-api-view.js", "client-api-view.js"],
     ["/client-api-operations.js", "client-api-operations.js"],
     ["/client-reading.js", "client-reading.js"],
+    ["/client-library.js", "client-library.js"],
     ["/styles.css", "styles.css"],
     ["/vendor/highlight.min.js", "dist/vendor/highlight.min.js"],
     ["/vendor/api-renderer.js", "dist/vendor/api-renderer.js"],

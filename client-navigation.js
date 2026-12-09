@@ -438,6 +438,7 @@
       actions.appendChild(api);
     }
     // 没有可执行操作时不占位，保持面包屑右侧留白。
+    window.DocsKitLibrary?.renderActions?.(actions, { path: data.path, title: data.title });
     actions.hidden = actions.children.length === 0;
     const flattened = [];
     const visit = (nodes) => nodes.forEach((node) => node.type === "directory" ? visit(node.children || []) : flattened.push(node));
