@@ -175,6 +175,9 @@
     return `<svg class="${className || "nav-icon"}" viewBox="0 0 24 24" aria-hidden="true"${gradientAttribute}>${gradient}${iconContent}</svg>`;
   }
 
+  // 独立客户端模块（查找、收藏、阅读设置、媒体查看器）通过该全局函数复用同一套图标。
+  window.iconSvg = iconSvg;
+
   function encodeStaticPath(value) {
     return String(value || "").replace(/\\/g, "/").split("/").filter(Boolean).map((segment) => encodeURIComponent(segment)).join("/");
   }

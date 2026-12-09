@@ -613,6 +613,30 @@ test("文档全局样式不会覆盖API组件的填充图标和代码排版", ()
   } finally { dom.window.close(); }
 });
 
+test("主脚本暴露统一图标函数，代码块与图片查看器渲染真实图标", async () => {
+  const mounted = await mount();
+  try {
+    const { window } = mounted;
+    // 客户端功能模块约定通过 window.iconSvg 复用图标；缺失时查看器会渲染空按钮。
+    assert.equal(typeof window.iconSvg, "function");
+    assert.match(window.iconSvg("maximize", "test-icon"), /^<svg class="test-icon"/);
+    window.eval(fs.readFileSync(path.join(root, "client-viewer.js"), "utf8"));
+    const article = window.document.createElement("article");
+    article.innerHTML = '<div class="markdown-body"><div class="code-block markdown-code"><div class="code-header"><span>示例</span></div><pre class="markdown-code__pre"><code class="markdown-code__content"><span class="markdown-code__line">const a = 1;</span></code></pre></div><img src="https://docs.test/a.png" alt="图 A" /></div>';
+    // 查看器通过 document 级事件委托打开图片，需要挂载到真实文档。
+    window.document.body.append(article);
+    window.DocsKitViewer.enhance(article);
+    assert.match(article.querySelector('[data-action="code-fullscreen"]').innerHTML, /<svg[^>]*class="code-viewer-icon"/);
+    assert.match(article.querySelector('[data-action="code-collapse"]').innerHTML, /<svg[^>]*class="code-viewer-icon"/);
+    article.querySelector("img").dispatchEvent(new window.MouseEvent("click", { bubbles: true, cancelable: true }));
+    const overlay = window.document.querySelector(".media-lightbox");
+    for (const label of ["放大", "缩小", "重置视图", "顺时针旋转", "逆时针旋转", "下载原图", "关闭预览"]) {
+      assert.match(overlay.querySelector(`[aria-label="${label}"]`).innerHTML, /<svg[^>]*class="media-lightbox__icon"/, `${label} 图标缺失`);
+    }
+    overlay.querySelector(".media-lightbox__close").click();
+  } finally { mounted.cleanup(); }
+});
+
 test("宽表保留独立滚动边界且表头不被挤成竖排", () => {
   const { renderMarkdown } = require("../markdown");
   const css = fs.readFileSync(path.join(root, "styles.css"), "utf8");
