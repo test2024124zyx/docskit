@@ -207,7 +207,7 @@ npm run build -- --docs ./my-docs --out ./dist --base /docs/ --site-url https://
 
 ### 内置图标
 
-当前内置 **104** 个图标。配置文件中的 `icon`、`defaultFileIcon`、`defaultFolderIcon` 和 `sidebar.icons` 均可使用以下名称：
+当前内置 **105** 个图标。配置文件中的 `icon`、`defaultFileIcon`、`defaultFolderIcon` 和 `sidebar.icons` 均可使用以下名称：
 
 | 分类 | 图标名称 |
 | --- | --- |
@@ -216,7 +216,7 @@ npm run build -- --docs ./my-docs --out ./dist --base /docs/ --site-url https://
 | 内容与产品 | `mouse-pointer-2`、`pencil-line`、`zap`、`monitor`、`smartphone`、`map`、`megaphone`、`pin`、`history`、`circle-help`、`bookmark-check`、`book-marked`、`newspaper`、`scroll-text`、`notebook-tabs`、`text`、`graduation-cap`、`palette`、`sparkles`、`flag` |
 | 通信与链接 | `github`、`globe-2`、`link`、`download`、`printer`、`mail`、`message-circle`、`bell`、`user`、`users`、`calendar`、`clock`、`upload` |
 | 状态与媒体 | `check`、`check-circle`、`x-circle`、`info`、`alert-triangle`、`shield-check`、`lock`、`eye`、`star`、`heart`、`tag`、`image`、`copy` |
-| 界面操作 | `sun`、`moon`、`chevron-down`、`chevron-right`、`arrow-right`、`external-link` |
+| 界面操作 | `sun`、`moon`、`chevron-down`、`chevron-right`、`arrow-right`、`external-link`、`maximize` |
 
 ## Markdown 约定
 

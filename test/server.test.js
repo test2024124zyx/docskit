@@ -164,7 +164,7 @@ test("缺少配置时使用默认导航和稳定内置图标", async () => {
 });
 
 test("README 和配置文档列出全部内置图标", async () => {
-  assert.equal(ICON_NAMES.size, 104);
+  assert.equal(ICON_NAMES.size, 105);
   const documents = await Promise.all([
     fsp.readFile(path.join(PROJECT_DIR, "README.md"), "utf8"),
     fsp.readFile(path.join(PROJECT_DIR, "docs", "api", "configuration.md"), "utf8")
