@@ -128,10 +128,22 @@ function assertAllowedTarget(url, allowedOrigins, siteOrigin) {
 function filterResponseHeaders(headers) {
   const filtered = {};
   for (const [name, value] of Object.entries(headers || {})) {
-    if (RESPONSE_BLOCKED_HEADERS.has(name.toLowerCase())) continue;
+    const lower = name.toLowerCase();
+    if (RESPONSE_BLOCKED_HEADERS.has(lower) || lower.startsWith("x-docskit-")) continue;
     filtered[name] = value;
   }
   return filtered;
+}
+
+// 浏览器主动发起的代理请求必须来自文档站同源页面；命令行等非浏览器客户端没有 Origin。
+function assertSameOriginRequest(request, siteOrigin) {
+  const origin = request.headers.origin;
+  if (origin !== undefined && (!siteOrigin || origin === "null" || origin !== siteOrigin)) {
+    throw proxyHttpError(403, "代理请求必须来自文档站同源页面");
+  }
+  if (request.headers["sec-fetch-site"] === "cross-site") {
+    throw proxyHttpError(403, "代理请求不支持跨站来源");
+  }
 }
 
 function writeProxyError(response, status, message) {
@@ -256,6 +268,7 @@ let activeProxies = 0;
 async function handleProxyRequest(request, response, { settings, allowedOrigins, siteOrigin }) {
   try {
     const target = parseProxyRequest(request);
+    assertSameOriginRequest(request, siteOrigin);
     assertAllowedTarget(target.url, allowedOrigins, siteOrigin);
     const declaredLength = Number(request.headers["content-length"] || 0);
     if (Number.isFinite(declaredLength) && declaredLength > settings.maxRequestBytes) {
@@ -281,6 +294,7 @@ async function handleProxyRequest(request, response, { settings, allowedOrigins,
 module.exports = {
   handleProxyRequest,
   createAddressGuard,
+  assertSameOriginRequest,
   MAX_PROXY_HEADERS,
   MAX_PROXY_HEADER_BYTES
 };

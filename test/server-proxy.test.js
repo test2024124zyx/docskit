@@ -48,7 +48,7 @@ function proxyHeaders(targetUrl, { method = "GET", headers } = {}) {
 function callProxy(baseUrl, targetUrl, options = {}) {
   return fetch(`${baseUrl}/api/proxy`, {
     method: "POST",
-    headers: proxyHeaders(targetUrl, options),
+    headers: { ...proxyHeaders(targetUrl, options), ...(options.extraHeaders || {}) },
     body: options.body
   });
 }
@@ -65,6 +65,11 @@ function echoHandler(request, response) {
     if (request.url === "/set-cookie") {
       response.setHeader("Set-Cookie", "session=secret");
       response.end("ok");
+      return;
+    }
+    if (request.url === "/spoof-proxy-error") {
+      response.setHeader("X-Docskit-Proxy-Error", "1");
+      response.end("spoofed");
       return;
     }
     response.setHeader("Content-Type", "application/json");
@@ -250,6 +255,31 @@ test("代理拒绝非法目标头、非法方法和无法解析的主机名", as
     const unresolvable = await callProxy(proxy.baseUrl, `http://${unresolvableHost}/`);
     assert.equal(unresolvable.status, 502);
     assert.match((await unresolvable.json()).error, /无法解析/);
+  } finally {
+    await close(proxy.server);
+    await close(upstream.server);
+  }
+});
+
+test("代理拒绝跨站来源并过滤目标伪造的代理错误头", async () => {
+  const upstream = await startUpstream(echoHandler);
+  const proxy = await startProxy({ allow: [upstream.origin], allowPrivateNetworks: true });
+  try {
+    const sameOrigin = await callProxy(proxy.baseUrl, `${upstream.origin}/echo`, { extraHeaders: { Origin: proxy.baseUrl } });
+    assert.equal(sameOrigin.status, 200);
+
+    const crossOrigin = await callProxy(proxy.baseUrl, `${upstream.origin}/echo`, { extraHeaders: { Origin: "https://evil.test" } });
+    assert.equal(crossOrigin.status, 403);
+    assert.match((await crossOrigin.json()).error, /同源页面/);
+
+    const crossSite = await callProxy(proxy.baseUrl, `${upstream.origin}/echo`, { extraHeaders: { "Sec-Fetch-Site": "cross-site" } });
+    assert.equal(crossSite.status, 403);
+    assert.match((await crossSite.json()).error, /跨站来源/);
+
+    const spoofed = await callProxy(proxy.baseUrl, `${upstream.origin}/spoof-proxy-error`);
+    assert.equal(spoofed.status, 200);
+    assert.equal(spoofed.headers.get("x-docskit-proxy-error"), null);
+    await spoofed.text();
   } finally {
     await close(proxy.server);
     await close(upstream.server);

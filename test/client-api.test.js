@@ -254,6 +254,23 @@ test("收到响应后把结果交给记录回调", async (t) => {
   assert.deepEqual(recorded[0].requestHeaders, [["authorization", "Bearer token"]]);
 });
 
+test("结果记录失败不影响调试响应返回", async (t) => {
+  const { window } = fixture(t);
+  window.fetch = async () => ({
+    status: 200,
+    statusText: "OK",
+    headers: new globalThis.Headers(),
+    body: null,
+    url: "https://api.docs.test/users",
+    redirected: false,
+    type: "basic"
+  });
+  const config = api.createConfiguration(reference, { window, recordResponse: () => Promise.reject(new Error("storage failed")) });
+  const response = await config.customFetch("https://api.docs.test/users");
+  assert.equal(response.status, 200);
+  await new Promise((resolve) => setImmediate(resolve));
+});
+
 test("自定义 Base URL 改写请求地址并仍校验来源", async (t) => {
   const { window } = fixture(t);
   const calls = [];

@@ -208,6 +208,58 @@ test("localStorage 不可用时历史读写自动降级", () => {
   }
 });
 
+test("接口切换使用实时 DOM，Swagger 重建节点后仍能正确隐藏", () => {
+  const { window, container, toolbarHost } = createHarness();
+  const tools = createTools(window, container, toolbarHost);
+  try {
+    tools.start();
+    const trigger = toolbarHost.querySelector(".api-select-trigger");
+    const menu = toolbarHost.querySelector(".api-operation-field .api-menu");
+    trigger.click();
+    const items = menu.querySelectorAll(".api-menu__item");
+    const postBlock = Array.from(container.querySelectorAll(".opblock"))[1];
+    assert.equal(postBlock.hidden, true);
+    // 模拟 Swagger 执行后重建的接口节点，默认可见。
+    const rebuilt = postBlock.cloneNode(true);
+    rebuilt.hidden = false;
+    postBlock.replaceWith(rebuilt);
+    items[1].click();
+    assert.equal(rebuilt.hidden, false);
+    assert.equal(Array.from(container.querySelectorAll(".opblock"))[0].hidden, true);
+    trigger.click();
+    menu.querySelectorAll(".api-menu__item")[0].click();
+    assert.equal(rebuilt.hidden, true);
+    assert.equal(Array.from(container.querySelectorAll(".opblock"))[0].hidden, false);
+  } finally {
+    tools.unmount();
+    window.close();
+  }
+});
+
+test("创建时清理旧结果键，历史记录按 30 天过期", () => {
+  const { window, container, toolbarHost } = createHarness();
+  window.localStorage.setItem("docskit-api-result:api.md:GET:/users", "{}");
+  const expired = Date.now() - 31 * 24 * 60 * 60 * 1000;
+  window.localStorage.setItem("docskit-api-history", JSON.stringify([
+    { method: "GET", url: "https://api.test/old", path: "/old", status: 200, savedAt: expired },
+    { method: "GET", url: "https://api.test/new", path: "/new", status: 200, savedAt: Date.now() }
+  ]));
+  const tools = createTools(window, container, toolbarHost);
+  try {
+    tools.start();
+    assert.equal(window.localStorage.getItem("docskit-api-result:api.md:GET:/users"), null);
+    const history = operations.readHistory(window);
+    assert.equal(history.length, 1);
+    assert.equal(history[0].path, "/new");
+    const stored = window.localStorage.getItem("docskit-api-history");
+    assert.match(stored, /\/new/);
+    assert.doesNotMatch(stored, /\/old/);
+  } finally {
+    tools.unmount();
+    window.close();
+  }
+});
+
 test("Swagger 响应体统一为顶部复制的代码块并移除浮动按钮", () => {
   const { window, container, toolbarHost } = createHarness();
   const table = window.document.createElement("table");

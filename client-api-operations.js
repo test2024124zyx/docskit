@@ -13,6 +13,8 @@
   const BASE_URL_STORAGE_KEY = "docskit-api-base-url";
   const BASE_URL_HISTORY_KEY = "docskit-api-base-urls";
   const HISTORY_STORAGE_KEY = "docskit-api-history";
+  const LEGACY_RESULT_PREFIX = "docskit-api-result:";
+  const HISTORY_MAX_AGE_MS = 30 * 24 * 60 * 60 * 1000;
   const MAX_BASE_URL_HISTORY = 10;
   let instanceSequence = 0;
   // 凭据类请求头只在当前请求中使用，不写入 localStorage。
@@ -73,8 +75,26 @@
     if (!storage) return [];
     try {
       const parsed = JSON.parse(storage.getItem(HISTORY_STORAGE_KEY) || "[]");
-      return Array.isArray(parsed) ? parsed.filter((entry) => entry && typeof entry.url === "string") : [];
+      const entries = Array.isArray(parsed) ? parsed.filter((entry) => entry && typeof entry.url === "string") : [];
+      // 历史只在本机保留 30 天，降低敏感响应长期落在 localStorage 的风险。
+      const fresh = entries.filter((entry) => Date.now() - (Number(entry.savedAt) || 0) <= HISTORY_MAX_AGE_MS);
+      if (fresh.length !== entries.length) writeHistory(window, fresh);
+      return fresh;
     } catch { return []; }
+  }
+
+  // 清理旧版本按接口保存的结果键，避免升级后继续占用 localStorage。
+  function cleanupLegacyResults(window) {
+    const storage = readStorage(window);
+    if (!storage) return;
+    try {
+      const keys = [];
+      for (let index = 0; index < storage.length; index += 1) {
+        const key = storage.key(index);
+        if (key && key.startsWith(LEGACY_RESULT_PREFIX)) keys.push(key);
+      }
+      for (const key of keys) storage.removeItem(key);
+    } catch { /* 忽略配额或访问异常 */ }
   }
 
   function writeHistory(window, entries) {
@@ -179,6 +199,7 @@
     const origins = allowedOrigins instanceof Set ? allowedOrigins : new Set([window.location.origin]);
     const fallbackBase = defaultBaseUrl || window.location.origin;
     const instanceId = ++instanceSequence;
+    cleanupLegacyResults(window);
     let switcher = null;
     let operations = [];
     let selected = "";
@@ -254,7 +275,8 @@
 
     function applySelection(key) {
       selected = key;
-      for (const operation of operations) operation.block.hidden = operation.key !== key;
+      // Swagger 可能在执行请求后重建接口节点，隐藏状态按当前 DOM 实时匹配。
+      for (const row of operationRows()) row.block.hidden = row.key !== key;
       // 只显示包含当前接口的分组标题。
       container.querySelectorAll(".opblock-tag-section").forEach((section) => {
         section.hidden = !Array.from(section.querySelectorAll(".opblock")).some((block) => !block.hidden);
@@ -376,6 +398,8 @@
 
     function openDrawer(trigger) {
       ensureDrawer();
+      // 重复打开时替换旧的键盘监听，避免监听器累积。
+      if (escapeHandler) { document.removeEventListener("keydown", escapeHandler); escapeHandler = null; }
       drawerTrigger = trigger || null;
       renderHistoryList();
       drawer.root.hidden = false;

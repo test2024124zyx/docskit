@@ -7,7 +7,7 @@ const path = require("node:path");
 const test = require("node:test");
 
 const { classifyAsset, isDownloadableAsset, mediaMimeType } = require("../media-types");
-const { assetMaxBytes, isPublicAssetPath, parseByteRange, vendorResourcePath } = require("../server-assets");
+const { assetMaxBytes, isPublicAssetPath, parseByteRange, vendorResourcePath, contentDisposition } = require("../server-assets");
 
 const {
   DEFAULT_CONFIG,
@@ -691,6 +691,12 @@ test("应用服务器覆盖接口、静态资源和异常响应", async () => {
     assert.equal(result.response.status, 400);
     assert.deepEqual(result.body, { error: "参数错误" });
   });
+});
+
+test("附件下载文件名过滤引号和控制字符", () => {
+  assert.match(contentDisposition('a"b.txt', "attachment"), /filename="a_b\.txt"/);
+  assert.match(contentDisposition("a\nb.txt", "attachment"), /filename="a_b\.txt"/);
+  assert.doesNotMatch(contentDisposition('a"b.txt', "attachment"), /filename="a"b/);
 });
 
 test("资源接口拒绝敏感文件、未知扩展名、目录和符号链接", async () => {

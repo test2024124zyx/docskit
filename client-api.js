@@ -185,7 +185,7 @@
             if (requestHeaderSource) {
               new (window.Headers || globalThis.Headers)(requestHeaderSource).forEach((value, name) => requestEntries.push([name, value]));
             }
-            options.recordResponse({
+            const recording = options.recordResponse({
               documentPath: options.documentPath,
               method: targetMethod,
               url: url.href,
@@ -196,6 +196,8 @@
               response: wrapped,
               durationMs: (window.performance?.now?.() || Date.now()) - startedAt
             });
+            // 结果记录失败不能影响当前调试响应。
+            if (recording && typeof recording.catch === "function") recording.catch(() => {});
           } catch { /* 记录失败不影响调试结果展示 */ }
         };
         try {

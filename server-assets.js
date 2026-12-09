@@ -118,7 +118,7 @@ function parseByteRange(value, size) {
 function contentDisposition(filename, disposition) {
   if (!disposition) return "";
   const safeName = fileNameFromPath(filename);
-  const fallback = safeName.replace(/[^\x20-\x7E]/g, "_").replace(/[\\/]/g, "_") || "download";
+  const fallback = safeName.replace(/[^\x20-\x7E]/g, "_").replace(/["\\/]/g, "_") || "download";
   return `${disposition}; filename="${fallback}"; filename*=UTF-8''${encodeURIComponent(safeName)}`;
 }
 
