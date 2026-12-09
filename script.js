@@ -49,6 +49,7 @@
     "file-code": '<path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8Z"/><path d="M14 2v6h6M10 13l-2 2 2 2M14 13l2 2-2 2"/>',
     "file-down": '<path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8Z"/><path d="M14 2v6h6M12 18v-6M9 15l3 3 3-3"/>',
     printer: '<path d="M6 9V2h12v7M6 18H4a2 2 0 0 1-2-2v-5a2 2 0 0 1 2-2h16a2 2 0 0 1 2 2v5a2 2 0 0 1-2 2h-2"/><rect x="6" y="14" width="12" height="8" rx="1"/>',
+    maximize: '<path d="M8 3H5a2 2 0 0 0-2 2v3M16 3h3a2 2 0 0 1 2 2v3M8 21H5a2 2 0 0 1-2-2v-3M16 21h3a2 2 0 0 0 2-2v-3"/>',
     // 文档和目录图标扩展，供默认策略和配置文件共同使用。
     "file-markdown": '<path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8Z"/><path d="M14 2v6h6M8 13l2 3 2-5 2 5 2-3"/>',
     "file-check": '<path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8Z"/><path d="M14 2v6h6M8 16l2 2 5-5"/>',
@@ -791,6 +792,7 @@ pre code { padding: 0; color: inherit; font: inherit; background: transparent; }
 
   function renderDocument(documentData, scrollPosition) {
     window.DocsKitApi?.unmount();
+    window.DocsKitViewer?.close?.();
     state.failedDocument = null;
     state.currentDocument = documentData;
     renderBreadcrumb(documentData);
@@ -801,6 +803,7 @@ pre code { padding: 0; color: inherit; font: inherit; background: transparent; }
     renderMarkdownIcons(article);
     renderMermaid(article);
     highlightCodeBlocks(article);
+    window.DocsKitViewer?.enhance?.(article);
     navigation.renderReadingTools(documentData);
     window.DocsKitLibrary?.recordVisit?.({ path: documentData.path, title: documentData.title });
     renderToc(documentData.headings);
