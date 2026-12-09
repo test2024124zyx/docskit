@@ -86,6 +86,38 @@ graph TD
   A[开始] --> B[完成]
 ```
 
+下面是一个包含子图、条件分支和自定义样式的综合示例：
+
+```mermaid
+flowchart LR
+  subgraph Client[客户端]
+    Browser[浏览器]
+    Cache[(本地缓存)]
+  end
+  subgraph Gateway[接入层]
+    LB[负载均衡]
+    Auth{鉴权通过?}
+  end
+  subgraph Service[文档服务]
+    Index[索引服务]
+    Render[渲染服务]
+    Store[(文档存储)]
+  end
+  Browser -->|请求文档| LB
+  LB --> Auth
+  Auth -->|否| Reject[返回 401]
+  Auth -->|是| Index
+  Index --> Store
+  Index --> Render
+  Render --> Cache
+  Cache --> Browser
+  Reject --> Browser
+  classDef store fill:#eef2ff,stroke:#6b7cff,color:#1f2a44
+  classDef decision fill:#fff7e6,stroke:#d97706,color:#7c4a03
+  class Store,Cache store
+  class Auth decision
+```
+
 脚本加载失败或图表语法错误时，页面保留原始代码块，不会影响正文和其他图表。
 
 ## 多语言代码组
