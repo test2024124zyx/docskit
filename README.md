@@ -13,7 +13,7 @@ DocsKit 是一个由 Markdown 文件夹驱动的轻量文档站点。它会递�
 - 动态服务和静态站使用相同的搜索规则，覆盖标题、路径、章节正文和代码；查询按中文分词，支持同义词、部分匹配、目录筛选、最近搜索、关键词高亮和分页加载更多，搜索结果可直达命中章节。
 - 支持带文件名的多语言代码组、语言偏好记忆，以及 Markdown 复制与下载。
 - 文档顶部支持打印或导出 PDF，以及把当前文档导出为可离线阅读的独立 HTML。
-- 支持阅读设置（字号、代码自动换行、跟随系统主题）、收藏与最近浏览、图片/图表缩放预览、视频原生全屏、代码块全屏与折叠、文档内查找。
+- 支持阅读设置（字号、代码自动换行、跟随系统主题）、收藏与最近浏览、图片/图表沉浸式预览（缩放、旋转、拖动、切换与下载）、视频原生全屏、代码块全屏与折叠、文档内查找。
 - 支持本地 OpenAPI 3.0/3.1 合同校验、API 参考、代码示例和在线请求调试，详见 [OpenAPI 指南](docs/guides/openapi.md)。
 - 首页和文档页支持服务端初始渲染，站点 SEO 可被搜索引擎直接读取。
 - 文档索引按需构建并缓存在内存中，文件变化后下一次请求自动失效重建。
@@ -208,7 +208,7 @@ npm run build -- --docs ./my-docs --out ./dist --base /docs/ --site-url https://
 
 ### 内置图标
 
-当前内置 **105** 个图标。配置文件中的 `icon`、`defaultFileIcon`、`defaultFolderIcon` 和 `sidebar.icons` 均可使用以下名称：
+当前内置 **112** 个图标。配置文件中的 `icon`、`defaultFileIcon`、`defaultFolderIcon` 和 `sidebar.icons` 均可使用以下名称：
 
 | 分类 | 图标名称 |
 | --- | --- |
@@ -217,7 +217,7 @@ npm run build -- --docs ./my-docs --out ./dist --base /docs/ --site-url https://
 | 内容与产品 | `mouse-pointer-2`、`pencil-line`、`zap`、`monitor`、`smartphone`、`map`、`megaphone`、`pin`、`history`、`circle-help`、`bookmark-check`、`book-marked`、`newspaper`、`scroll-text`、`notebook-tabs`、`text`、`graduation-cap`、`palette`、`sparkles`、`flag` |
 | 通信与链接 | `github`、`globe-2`、`link`、`download`、`printer`、`mail`、`message-circle`、`bell`、`user`、`users`、`calendar`、`clock`、`upload` |
 | 状态与媒体 | `check`、`check-circle`、`x-circle`、`info`、`alert-triangle`、`shield-check`、`lock`、`eye`、`star`、`heart`、`tag`、`image`、`copy` |
-| 界面操作 | `sun`、`moon`、`chevron-down`、`chevron-right`、`arrow-right`、`external-link`、`maximize` |
+| 界面操作 | `sun`、`moon`、`chevron-down`、`chevron-left`、`chevron-right`、`arrow-right`、`external-link`、`maximize`、`x`、`zoom-in`、`zoom-out`、`rotate-cw`、`rotate-ccw`、`fit-screen` |
 
 ## Markdown 约定
 

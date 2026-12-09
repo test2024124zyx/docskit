@@ -434,4 +434,7 @@ OpenAPI 页面中的 Try it out 默认由浏览器直连目标 API，目标未�
 | :icon[sun] | `sun` | :icon[moon] | `moon` |
 | :icon[chevron-down] | `chevron-down` | :icon[chevron-right] | `chevron-right` |
 | :icon[arrow-right] | `arrow-right` | :icon[external-link] | `external-link` |
-| :icon[maximize] | `maximize` |  |  |
+| :icon[maximize] | `maximize` | :icon[fit-screen] | `fit-screen` |
+| :icon[zoom-in] | `zoom-in` | :icon[zoom-out] | `zoom-out` |
+| :icon[rotate-cw] | `rotate-cw` | :icon[rotate-ccw] | `rotate-ccw` |
+| :icon[chevron-left] | `chevron-left` | :icon[x] | `x` |

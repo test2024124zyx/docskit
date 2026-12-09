@@ -1,33 +1,60 @@
-/* 图片与图表查看器：缩放、拖动、切换、下载；视频继续使用原生控件。 */
+/* 沉浸式图片与图表查看器：深色全屏、顶部图标工具条、缩放、旋转、拖动、切换与下载；视频使用原生控件。 */
 (function (root, factory) {
   const api = factory(root);
   if (typeof module === "object" && module.exports) module.exports = api;
   else root.DocsKitViewer = api;
 })(typeof window === "undefined" ? globalThis : window, function (root) {
   "use strict";
+
+  // 旋转以直角为步长，非直角方向需要交换宽高约束，避免旋转后超出视口。
+  const ROTATION_STEP = 90;
+  const HALF_ROTATION = ROTATION_STEP * 2;
+  const FULL_ROTATION = ROTATION_STEP * 4;
+  // 缩放范围、按钮步长、双击倍率和百分比换算，供各输入方式共享，避免散落魔数。
+  const ZOOM_MIN = 1;
+  const ZOOM_MAX = 4;
+  const ZOOM_STEP = 0.25;
+  const ZOOM_DOUBLE = 2;
+  const PERCENT = 100;
+  // 打开查看器时锁定页面滚动，关闭时解除。
+  const BODY_LOCK_CLASS = "is-lightbox-open";
+
   let overlay = null;
   let stage = null;
   let canvas = null;
-  let titleElement = null;
-  let downloadElement = null;
+  let toolbar = null;
   let counterElement = null;
   let zoomGroup = null;
   let zoomValue = null;
+  let rotateGroup = null;
+  let downloadElement = null;
   let prevButton = null;
   let nextButton = null;
-  let hintElement = null;
   let closeButton = null;
   let state = null;
   let trigger = null;
   let keyHandler = null;
   let scale = 1;
+  let rotation = 0;
   let offsetX = 0;
   let offsetY = 0;
   let dragging = false;
   let dragStart = null;
 
-  function icon(name) {
-    return root.iconSvg ? root.iconSvg(name, "code-viewer-icon") : "";
+  function icon(name, className) {
+    return root.iconSvg ? root.iconSvg(name, className || "media-lightbox__icon") : "";
+  }
+
+  // 顶部工具条统一使用图标按钮 + 无障碍标签，不在沉浸式背景上堆放文字和白色容器。
+  function createControl(label, iconName, onClick, className) {
+    const button = root.document.createElement("button");
+    button.type = "button";
+    button.className = className ? `media-lightbox__control ${className}` : "media-lightbox__control";
+    button.setAttribute("aria-label", label);
+    button.title = label;
+    button.innerHTML = icon(iconName);
+    button.addEventListener("click", onClick);
+    return button;
   }
 
   function buildOverlay() {
@@ -40,95 +67,78 @@
     overlay.setAttribute("aria-label", "内容预览");
     overlay.hidden = true;
 
-    const backdrop = element("div");
-    backdrop.className = "media-lightbox__backdrop";
-    backdrop.addEventListener("click", close);
-
-    const panel = element("div");
-    panel.className = "media-lightbox__panel";
-    const toolbar = element("div");
-    toolbar.className = "media-lightbox__toolbar";
-    titleElement = element("span");
-    titleElement.className = "media-lightbox__title";
-    counterElement = element("span");
-    counterElement.className = "media-lightbox__counter";
-    counterElement.hidden = true;
-    zoomGroup = element("div");
-    zoomGroup.className = "media-lightbox__zoom";
-    const zoomOut = element("button");
-    zoomOut.type = "button";
-    zoomOut.className = "media-lightbox__zoom-button";
-    zoomOut.setAttribute("aria-label", "缩小");
-    zoomOut.textContent = "−";
-    zoomOut.addEventListener("click", () => setZoom(scale - 0.25));
-    zoomValue = element("span");
-    zoomValue.className = "media-lightbox__zoom-value";
-    zoomValue.textContent = "100%";
-    const zoomIn = element("button");
-    zoomIn.type = "button";
-    zoomIn.className = "media-lightbox__zoom-button";
-    zoomIn.setAttribute("aria-label", "放大");
-    zoomIn.textContent = "+";
-    zoomIn.addEventListener("click", () => setZoom(scale + 0.25));
-    const zoomReset = element("button");
-    zoomReset.type = "button";
-    zoomReset.className = "media-lightbox__zoom-button";
-    zoomReset.setAttribute("aria-label", "重置缩放");
-    zoomReset.textContent = "1:1";
-    zoomReset.addEventListener("click", resetZoom);
-    zoomGroup.append(zoomOut, zoomValue, zoomIn, zoomReset);
-    downloadElement = element("a");
-    downloadElement.className = "media-lightbox__download";
-    downloadElement.textContent = "下载";
-    downloadElement.hidden = true;
-    closeButton = element("button");
-    closeButton.type = "button";
-    closeButton.className = "media-lightbox__close";
-    closeButton.setAttribute("aria-label", "关闭预览");
-    closeButton.textContent = "×";
-    closeButton.addEventListener("click", close);
-    toolbar.append(titleElement, counterElement, zoomGroup, downloadElement, closeButton);
-
+    // 舞台铺满视口，图片直接悬浮在深色背景上，不再有白色面板。
     stage = element("div");
     stage.className = "media-lightbox__stage";
     canvas = element("div");
     canvas.className = "media-lightbox__canvas";
     stage.append(canvas);
-    prevButton = element("button");
-    prevButton.type = "button";
-    prevButton.className = "media-lightbox__nav media-lightbox__nav--prev";
-    prevButton.setAttribute("aria-label", "上一个");
-    prevButton.textContent = "‹";
-    prevButton.addEventListener("click", () => step(-1));
-    nextButton = element("button");
-    nextButton.type = "button";
-    nextButton.className = "media-lightbox__nav media-lightbox__nav--next";
-    nextButton.setAttribute("aria-label", "下一个");
-    nextButton.textContent = "›";
-    nextButton.addEventListener("click", () => step(1));
-    hintElement = element("div");
-    hintElement.className = "media-lightbox__hint";
-    hintElement.textContent = "Esc 关闭 · ← → 切换 · + / − 缩放 · 双击放大";
-    panel.append(toolbar, stage, prevButton, nextButton, hintElement);
-    overlay.append(backdrop, panel);
+
+    prevButton = createControl("上一个", "chevron-left", () => step(-1), "media-lightbox__nav media-lightbox__nav--prev");
+    prevButton.hidden = true;
+    nextButton = createControl("下一个", "chevron-right", () => step(1), "media-lightbox__nav media-lightbox__nav--next");
+    nextButton.hidden = true;
+
+    toolbar = element("div");
+    toolbar.className = "media-lightbox__toolbar";
+    counterElement = element("span");
+    counterElement.className = "media-lightbox__counter";
+    counterElement.hidden = true;
+
+    zoomGroup = element("div");
+    zoomGroup.className = "media-lightbox__zoom";
+    zoomGroup.hidden = true;
+    const zoomOut = createControl("缩小", "zoom-out", () => setZoom(scale - ZOOM_STEP));
+    zoomValue = element("span");
+    zoomValue.className = "media-lightbox__zoom-value";
+    zoomValue.textContent = "100%";
+    const zoomIn = createControl("放大", "zoom-in", () => setZoom(scale + ZOOM_STEP));
+    const zoomReset = createControl("重置视图", "fit-screen", resetView);
+    zoomGroup.append(zoomOut, zoomValue, zoomIn, zoomReset);
+
+    // 正反方向各一个旋转入口，每次旋转 90°，便于校正横竖拍照片和宽图表。
+    rotateGroup = element("div");
+    rotateGroup.className = "media-lightbox__rotate";
+    rotateGroup.hidden = true;
+    const rotateLeft = createControl("逆时针旋转", "rotate-ccw", () => rotate(-ROTATION_STEP));
+    const rotateRight = createControl("顺时针旋转", "rotate-cw", () => rotate(ROTATION_STEP));
+    rotateGroup.append(rotateLeft, rotateRight);
+
+    downloadElement = element("a");
+    downloadElement.className = "media-lightbox__control media-lightbox__download";
+    downloadElement.hidden = true;
+    downloadElement.title = "下载原图";
+    downloadElement.setAttribute("aria-label", "下载原图");
+    downloadElement.innerHTML = icon("download");
+
+    closeButton = createControl("关闭预览", "x", close, "media-lightbox__close");
+
+    toolbar.append(counterElement, zoomGroup, rotateGroup, downloadElement, closeButton);
+    overlay.append(stage, prevButton, nextButton, toolbar);
     root.document.body.append(overlay);
 
-    stage.addEventListener("wheel", (event) => {
-      if (!isZoomable()) return;
-      event.preventDefault();
-      setZoom(scale + (event.deltaY < 0 ? 0.25 : -0.25));
-    }, { passive: false });
-    stage.addEventListener("dblclick", () => {
-      if (isZoomable()) setZoom(scale > 1 ? 1 : 2);
+    overlay.addEventListener("click", (event) => {
+      // 点击图片、工具条或切换按钮属于操作，其余空白区域用于关闭。
+      if (event.target.closest?.(".media-lightbox__canvas, .media-lightbox__toolbar, .media-lightbox__nav")) return;
+      close();
     });
-    stage.addEventListener("pointerdown", (event) => {
-      if (!isZoomable() || scale <= 1) return;
+    overlay.addEventListener("wheel", (event) => {
+      if (!isZoomable() || !event.target.closest?.(".media-lightbox__canvas")) return;
+      event.preventDefault();
+      setZoom(scale + (event.deltaY < 0 ? ZOOM_STEP : -ZOOM_STEP));
+    }, { passive: false });
+    overlay.addEventListener("dblclick", (event) => {
+      if (!isZoomable() || !event.target.closest?.(".media-lightbox__canvas")) return;
+      setZoom(scale > ZOOM_MIN ? ZOOM_MIN : ZOOM_DOUBLE);
+    });
+    overlay.addEventListener("pointerdown", (event) => {
+      if (!isZoomable() || scale <= ZOOM_MIN || !event.target.closest?.(".media-lightbox__canvas")) return;
       dragging = true;
       dragStart = { x: event.clientX - offsetX, y: event.clientY - offsetY };
       canvas.classList.add("is-dragging");
-      stage.setPointerCapture?.(event.pointerId);
+      overlay.setPointerCapture?.(event.pointerId);
     });
-    stage.addEventListener("pointermove", (event) => {
+    overlay.addEventListener("pointermove", (event) => {
       if (!dragging) return;
       offsetX = event.clientX - dragStart.x;
       offsetY = event.clientY - dragStart.y;
@@ -139,8 +149,8 @@
       dragStart = null;
       canvas.classList.remove("is-dragging");
     };
-    stage.addEventListener("pointerup", endDrag);
-    stage.addEventListener("pointercancel", endDrag);
+    overlay.addEventListener("pointerup", endDrag);
+    overlay.addEventListener("pointercancel", endDrag);
     return overlay;
   }
 
@@ -150,22 +160,34 @@
 
   function applyTransform() {
     if (!canvas) return;
-    canvas.style.transform = `translate(${offsetX}px, ${offsetY}px) scale(${scale})`;
-    if (zoomValue) zoomValue.textContent = `${Math.round(scale * 100)}%`;
-    stage.classList.toggle("is-zoomed", scale > 1);
+    canvas.style.transform = `translate(${offsetX}px, ${offsetY}px) rotate(${rotation}deg) scale(${scale})`;
+    // 直角旋转时图片的布局宽高互换，通过类名切换 CSS 中的最大宽高约束。
+    canvas.classList.toggle("is-quarter-turn", rotation % HALF_ROTATION !== 0);
+    if (zoomValue) zoomValue.textContent = `${Math.round(scale * PERCENT)}%`;
+    stage.classList.toggle("is-zoomed", scale > ZOOM_MIN);
   }
 
-  function resetZoom() {
-    scale = 1;
+  function resetView() {
+    scale = ZOOM_MIN;
+    rotation = 0;
     offsetX = 0;
     offsetY = 0;
     applyTransform();
   }
 
   function setZoom(value) {
-    const next = Math.min(4, Math.max(1, Math.round(value * 100) / 100));
+    const next = Math.min(ZOOM_MAX, Math.max(ZOOM_MIN, Math.round(value * PERCENT) / PERCENT));
     scale = next;
-    if (next <= 1) { offsetX = 0; offsetY = 0; }
+    if (next <= ZOOM_MIN) {
+      offsetX = 0;
+      offsetY = 0;
+    }
+    applyTransform();
+  }
+
+  function rotate(delta) {
+    if (!isZoomable()) return;
+    rotation = (rotation + delta + FULL_ROTATION) % FULL_ROTATION;
     applyTransform();
   }
 
@@ -176,20 +198,32 @@
     } catch { return fallback; }
   }
 
+  function setDownload(label, href, fileName) {
+    downloadElement.hidden = !href;
+    downloadElement.setAttribute("aria-label", label);
+    downloadElement.title = label;
+    if (!href) {
+      downloadElement.removeAttribute("href");
+      downloadElement.removeAttribute("download");
+      return;
+    }
+    downloadElement.href = href;
+    downloadElement.download = fileName;
+  }
+
   function render() {
     canvas.replaceChildren();
     canvas.className = "media-lightbox__canvas";
     stage.className = "media-lightbox__stage";
-    resetZoom();
-    titleElement.textContent = state?.title || "";
-    downloadElement.hidden = true;
-    downloadElement.removeAttribute("href");
-    downloadElement.removeAttribute("download");
+    resetView();
+    overlay.setAttribute("aria-label", state?.title || "内容预览");
+    setDownload("下载", "", "");
     counterElement.hidden = true;
+    counterElement.textContent = "";
     zoomGroup.hidden = true;
+    rotateGroup.hidden = true;
     prevButton.hidden = true;
     nextButton.hidden = true;
-    hintElement.hidden = true;
 
     if (state?.type === "image" && state.images?.length) {
       const image = root.document.createElement("img");
@@ -197,12 +231,10 @@
       image.alt = state.images[state.index].alt || "";
       image.draggable = false;
       canvas.append(image);
-      titleElement.textContent = image.alt || "图片预览";
-      downloadElement.href = image.src;
-      downloadElement.download = downloadName(image.src, "image");
-      downloadElement.hidden = false;
+      overlay.setAttribute("aria-label", image.alt || "图片预览");
+      setDownload("下载原图", image.src, downloadName(image.src, "image"));
       zoomGroup.hidden = false;
-      hintElement.hidden = false;
+      rotateGroup.hidden = false;
       const multiple = state.images.length > 1;
       counterElement.hidden = !multiple;
       counterElement.textContent = multiple ? `${state.index + 1} / ${state.images.length}` : "";
@@ -215,13 +247,12 @@
       canvas.append(clone);
       const source = `<?xml version="1.0" encoding="UTF-8"?>\n${new XMLSerializer().serializeToString(state.svg)}`;
       const blob = new Blob([source], { type: "image/svg+xml;charset=utf-8" });
-      downloadElement.href = URL.createObjectURL(blob);
-      downloadElement.download = "diagram.svg";
-      downloadElement.hidden = false;
-      state.objectUrl = downloadElement.href;
+      state.objectUrl = URL.createObjectURL(blob);
+      setDownload("下载图表", state.objectUrl, "diagram.svg");
       zoomGroup.hidden = false;
-      hintElement.hidden = false;
+      rotateGroup.hidden = false;
     } else if (state?.type === "code" && state.node) {
+      // 代码全屏复用同一舞台，但保持深色代码背景且不提供图片专属操作。
       stage.classList.add("media-lightbox__stage--code");
       canvas.classList.add("media-lightbox__canvas--code");
       canvas.append(state.node.cloneNode(true));
@@ -234,6 +265,42 @@
     render();
   }
 
+  // Tab 焦点限制在查看器内部，避免键盘用户把焦点移到背后的文档。
+  function trapFocus(event) {
+    const items = Array.from(overlay.querySelectorAll("button, a[href]"))
+      .filter((element) => !element.closest("[hidden]") && !element.disabled);
+    if (!items.length) return;
+    const first = items[0];
+    const last = items[items.length - 1];
+    const active = root.document.activeElement;
+    if (event.shiftKey && (active === first || !overlay.contains(active))) {
+      event.preventDefault();
+      last.focus();
+    } else if (!event.shiftKey && (active === last || !overlay.contains(active))) {
+      event.preventDefault();
+      first.focus();
+    }
+  }
+
+  function onKeyDown(event) {
+    if (!overlay || overlay.hidden) return;
+    if (event.key === "Escape") { close(); return; }
+    if (event.key === "Tab") { trapFocus(event); return; }
+    if (event.key === "ArrowLeft") { event.preventDefault(); step(-1); return; }
+    if (event.key === "ArrowRight") { event.preventDefault(); step(1); return; }
+    if (event.key === "+" || event.key === "=") {
+      event.preventDefault();
+      if (isZoomable()) setZoom(scale + ZOOM_STEP);
+      return;
+    }
+    if (event.key === "-") {
+      event.preventDefault();
+      if (isZoomable()) setZoom(scale - ZOOM_STEP);
+      return;
+    }
+    if (event.key === "0" && isZoomable()) resetView();
+  }
+
   function open(options) {
     buildOverlay();
     if (state?.objectUrl) { try { URL.revokeObjectURL(state.objectUrl); } catch { /* 忽略 */ } }
@@ -241,24 +308,22 @@
     trigger = options.trigger || root.document.activeElement;
     render();
     overlay.hidden = false;
+    root.document.body.classList.add(BODY_LOCK_CLASS);
     closeButton.focus({ preventScroll: true });
-    keyHandler = (event) => {
-      if (event.key === "Escape") close();
-      else if (event.key === "ArrowLeft") step(-1);
-      else if (event.key === "ArrowRight") step(1);
-      else if (event.key === "+" || event.key === "=") { event.preventDefault(); if (isZoomable()) setZoom(scale + 0.25); }
-      else if (event.key === "-") { event.preventDefault(); if (isZoomable()) setZoom(scale - 0.25); }
-      else if (event.key === "0") { if (isZoomable()) resetZoom(); }
-    };
+    keyHandler = onKeyDown;
     root.document.addEventListener("keydown", keyHandler);
   }
 
   function close() {
     if (!overlay || overlay.hidden) return;
     overlay.hidden = true;
+    root.document.body.classList.remove(BODY_LOCK_CLASS);
     if (state?.objectUrl) { try { URL.revokeObjectURL(state.objectUrl); } catch { /* 忽略 */ } }
     state = null;
-    if (keyHandler) { root.document.removeEventListener("keydown", keyHandler); keyHandler = null; }
+    if (keyHandler) {
+      root.document.removeEventListener("keydown", keyHandler);
+      keyHandler = null;
+    }
     trigger?.focus?.({ preventScroll: true });
     trigger = null;
   }
@@ -281,7 +346,11 @@
 
   function enhance(article) {
     if (!article) return;
-    for (const image of article.querySelectorAll(".markdown-body img")) image.classList.add("is-zoomable");
+    for (const image of article.querySelectorAll(".markdown-body img")) {
+      image.classList.add("is-zoomable");
+      // 图片本身不进入 Tab 顺序，但关闭查看器后可以把焦点归还给触发图片。
+      image.tabIndex = -1;
+    }
     for (const block of article.querySelectorAll(".markdown-body .code-block")) {
       const header = block.querySelector(".code-header");
       if (!header || header.querySelector(".code-viewer-actions")) continue;
@@ -293,7 +362,7 @@
       full.dataset.action = "code-fullscreen";
       full.setAttribute("aria-label", "全屏查看代码");
       full.title = "全屏查看代码";
-      full.innerHTML = icon("maximize");
+      full.innerHTML = icon("maximize", "code-viewer-icon");
       full.addEventListener("click", () => openCode(block, full));
       const collapse = root.document.createElement("button");
       collapse.type = "button";
@@ -302,7 +371,7 @@
       collapse.setAttribute("aria-label", "折叠代码");
       collapse.title = "折叠代码";
       collapse.setAttribute("aria-expanded", "true");
-      collapse.innerHTML = icon("chevron-down");
+      collapse.innerHTML = icon("chevron-down", "code-viewer-icon");
       collapse.addEventListener("click", () => {
         const collapsed = block.classList.toggle("is-collapsed");
         collapse.setAttribute("aria-expanded", String(!collapsed));
