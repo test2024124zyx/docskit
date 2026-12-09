@@ -1,0 +1,7 @@
+DocsKit 示例附件
+================
+
+这个文件用于演示 Markdown 附件下载链接。
+
+点击正文中的“下载示例附件”链接时，服务端会通过附件接口返回该文件，
+并设置 Content-Disposition: attachment。
