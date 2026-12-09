@@ -34,6 +34,7 @@
   --toc-width: 210px;
   /* 正文阅读行宽：段落、标题、列表等文本块的最大宽度，保证中文行宽舒适 */
   --reading-width: 56rem;
+  --reading-font-size: 16px;
   /* 普通文档内容容器宽度：为代码块、表格、图表留出比正文更宽的展示空间 */
   --content-width: 64rem;
   /* API 参考页内容容器宽度：参数表与请求示例需要更宽的版面 */
@@ -397,12 +398,12 @@ body[data-theme="dark"] .swatch--ink { color: #fff; }
 .markdown-section .section-kicker { margin-bottom: 12px; font-size: 11px; color: var(--text-muted); }
 .markdown-section .doc-title, .doc-header h1, .markdown-body > h1 { max-width: 100%; margin: 0 0 16px; color: var(--text); font-size: clamp(32px, 3vw, 44px); font-weight: 750; line-height: 1.25; letter-spacing: -.035em; text-wrap: balance; }
 .doc-header { margin-bottom: 32px; padding-bottom: 24px; border-bottom: 1px solid var(--border); }
-.doc-header .doc-description { max-width: 48rem; margin: 0 0 20px; color: var(--text-soft); font-size: 17px; line-height: 1.8; }
+.doc-header .doc-description { max-width: 48rem; margin: 0 0 20px; color: var(--text-soft); font-size: calc(var(--reading-font-size) + 1px); line-height: 1.8; }
 .doc-header h1 { scroll-margin-top: calc(var(--topbar-height) + 24px); }
 .doc-header h1 .heading-copy { vertical-align: middle; }
 .markdown-section .doc-description { margin-bottom: 18px; }
 .doc-meta { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; min-width: 0; margin: 0; color: var(--text-muted); font-family: var(--font-code); font-size: 12px; line-height: 1.7; overflow-wrap: anywhere; }
-.markdown-body { max-width: 100%; min-width: 0; color: var(--text-soft); }
+.markdown-body { max-width: 100%; min-width: 0; color: var(--text-soft); font-size: var(--reading-font-size); }
 .markdown-body h1, .markdown-body h2, .markdown-body h3, .markdown-body h4, .markdown-body h5, .markdown-body h6 { color: var(--text); scroll-margin-top: 100px; }
 .markdown-body h1 { margin: 0 0 20px; }
 .markdown-body h2 { margin: 48px 0 18px; padding-top: 8px; font-size: 26px; font-weight: 700; line-height: 1.4; letter-spacing: -.025em; text-wrap: balance; }
@@ -410,7 +411,7 @@ body[data-theme="dark"] .swatch--ink { color: #fff; }
 .markdown-body h4, .markdown-body h5, .markdown-body h6 { margin: 24px 0 16px; font-size: 19px; }
 /* 文本流元素与段落共享同一阅读行宽，避免容器放宽后标题、列表和引用与段落左右边界错位 */
 .markdown-body :is(p, ul, ol, blockquote, h1, h2, h3, h4, h5, h6) { max-width: var(--reading-width); }
-.markdown-body p { max-width: var(--reading-width); margin: 0 0 22px; font-size: 16px; line-height: 1.85; overflow-wrap: anywhere; }
+.markdown-body p { max-width: var(--reading-width); margin: 0 0 22px; font-size: inherit; line-height: 1.85; overflow-wrap: anywhere; }
 .markdown-body > :first-child { margin-top: 0; }
 .markdown-body p + p { margin-top: 4px; }
 .markdown-body strong { color: var(--text); font-weight: 700; }
@@ -470,6 +471,28 @@ body[data-theme="dark"] .swatch--ink { color: #fff; }
 /* 代码块内容使用透明背景，避免抽屉等非正文区域命中行内 code 的浅色背景。 */
 .markdown-code .markdown-code__content { display: block; flex: 1 1 auto; align-self: stretch; min-width: 0; padding: 18px 20px 20px; color: var(--code-text); font-family: var(--font-code); font-size: 13px; line-height: 1.6; white-space: pre; background: transparent; }
 .markdown-code__pre--wrap { white-space: pre-wrap; overflow-wrap: anywhere; }
+/* 阅读偏好：代码自动换行开关。 */
+body.code-wrap .markdown-code__pre { overflow-x: hidden; }
+body.code-wrap .markdown-code__content { white-space: pre-wrap; overflow-wrap: anywhere; }
+body.code-wrap .markdown-code__line { min-width: 0; white-space: pre-wrap; overflow-wrap: anywhere; }
+/* 阅读设置面板。 */
+.reading-panel { position: fixed; z-index: 60; top: calc(var(--topbar-height) + 8px); right: 20px; width: min(300px, calc(100vw - 24px)); padding: 14px; background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius-md); box-shadow: var(--shadow); }
+.reading-panel[hidden] { display: none; }
+.reading-panel__header { display: flex; align-items: center; justify-content: space-between; margin-bottom: 12px; }
+.reading-panel__header strong { font-size: 13px; }
+.reading-panel__close { width: 28px; height: 28px; padding: 0; color: var(--text-muted); font-size: 18px; line-height: 1; background: transparent; border: 1px solid var(--border); border-radius: var(--radius-sm); cursor: pointer; }
+.reading-panel__section { display: flex; align-items: center; justify-content: space-between; gap: 10px; padding: 10px 0; border-top: 1px solid var(--border); }
+.reading-panel__section:first-of-type { border-top: 0; }
+.reading-panel__label { color: var(--text-muted); font-size: 12px; }
+.reading-panel__segmented { display: flex; gap: 4px; }
+.reading-panel__segmented button { padding: 5px 8px; color: var(--text-muted); font-size: 12px; background: var(--surface-soft); border: 1px solid var(--border); border-radius: 4px; cursor: pointer; }
+.reading-panel__segmented button.is-active { color: var(--accent-dark); background: var(--accent-pale); border-color: var(--accent); }
+.reading-panel__font { display: flex; align-items: center; gap: 8px; }
+.reading-panel__font button { width: 32px; height: 30px; color: var(--text-soft); font-size: 12px; background: var(--surface-soft); border: 1px solid var(--border); border-radius: 4px; cursor: pointer; }
+.reading-panel__font button:disabled { opacity: .45; cursor: default; }
+.reading-panel__font-value { min-width: 20px; color: var(--text-soft); font-family: var(--font-code); font-size: 12px; text-align: center; }
+.reading-panel__toggle { cursor: pointer; }
+.reading-panel__toggle input { width: 16px; height: 16px; accent-color: var(--accent); }
 /* 宽表只在自身容器内滚动，保持正文宽度和参数列的可读性。 */
 .markdown-table-wrap { width: 100%; max-width: 100%; min-width: 0; margin: 23px 0 29px; overflow-x: auto; overscroll-behavior-x: contain; border: 1px solid var(--border); border-radius: 5px; }
 .markdown-body table { width: 100%; min-width: 440px; border-collapse: collapse; font-size: 14px; }
@@ -692,7 +715,7 @@ body[data-theme="dark"] .swatch--ink { color: #fff; }
   .markdown-section .doc-title, .doc-header h1, .markdown-body > h1 { font-size: 32px; }
   .markdown-body h2 { margin-top: 39px; font-size: 24px; }
   .markdown-body h3 { font-size: 20px; }
-  .markdown-body p { font-size: 16px; }
+  .markdown-body p { font-size: inherit; }
   .doc-meta { flex-wrap: wrap; }
   .page-action { width: 40px; height: 40px; }
   .doc-header { margin-bottom: 24px; padding-bottom: 20px; }

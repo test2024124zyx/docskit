@@ -242,6 +242,18 @@
     else systemThemeQuery?.addListener?.(followSystem);
   }
 
+  // 阅读设置需要切换主题模式，暴露最小接口而不复制主题逻辑。
+  window.DocsKitTheme = {
+    set(theme) { setTheme(theme === "dark" ? "dark" : "light", true); },
+    followSystem() {
+      explicitTheme = "";
+      try { window.localStorage.removeItem(THEME_STORAGE_KEY); } catch { /* 忽略存储异常 */ }
+      setTheme(systemThemeQuery?.matches ? "dark" : "light", false);
+    },
+    mode() { return explicitTheme || "system"; },
+    current() { return body.dataset.theme; }
+  };
+
   function showToast(message, type) {
     const toast = document.createElement("div");
     toast.className = `toast${type === "error" ? " toast--error" : ""}`;
@@ -579,6 +591,7 @@
     }
     const links = (Array.isArray(topbar.links) ? topbar.links : []).filter((link) => link && typeof link === "object");
     links.forEach((link) => appendTopbarLink(actions, link));
+    window.DocsKitReading?.renderTopbar?.(actions);
     if (topbar.themeToggle !== false) {
       const theme = document.createElement("button");
       theme.className = "theme-button icon-button";
@@ -975,6 +988,7 @@ pre code { padding: 0; color: inherit; font: inherit; background: transparent; }
 
   (async function bootstrap() {
     initializeTheme();
+    window.DocsKitReading?.init?.();
     try {
       let payload;
       const staticDataElement = document.getElementById("docskit-static-data");
