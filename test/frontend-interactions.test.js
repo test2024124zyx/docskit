@@ -759,6 +759,8 @@ test("Mermaid 渲染状态切换源码容器可见性并隔离图标样式", () 
     assert.match(css, /\.markdown-diagram svg[^{]*\{[^}]*fill:\s*initial/);
     // 媒体查看器中的图表克隆同样需要恢复 Mermaid 自身样式。
     assert.match(css, /\.media-lightbox__canvas svg[^{]*\{[^}]*fill:\s*initial/);
+    // 浅色主题图表在深色全屏背景上需要白底，黑色连线和文字才可见。
+    assert.match(css, /\.media-lightbox__canvas svg[^{]*\{[^}]*background:\s*#fff/);
   } finally { dom.window.close(); }
 });
 

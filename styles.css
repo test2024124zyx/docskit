@@ -571,7 +571,7 @@ body.code-wrap .markdown-code__line { min-width: 0; white-space: pre-wrap; overf
   --viewer-muted: rgba(255, 255, 255, .62);
   --viewer-hover: rgba(255, 255, 255, .14);
   --viewer-line: rgba(255, 255, 255, .16);
-  --viewer-backdrop: rgba(8, 12, 18, .96);
+  --viewer-backdrop: #080c12;
   --viewer-toolbar-fade: linear-gradient(rgba(8, 12, 18, .78), rgba(8, 12, 18, 0));
   position: fixed;
   z-index: 100;
@@ -650,6 +650,8 @@ mark.find-highlight.is-current { background: var(--yellow); }
 .markdown-mermaid__source svg { max-width: 100%; height: auto; }
 /* Mermaid 图形使用自身主题的填充和描边，避免继承全局 SVG 图标规则后变成透明。 */
 .markdown-diagram svg, .media-lightbox__canvas svg { fill: initial; stroke: initial; stroke-width: initial; stroke-linecap: initial; stroke-linejoin: initial; }
+/* 图表是浅色主题绘制，全屏深色背景上需要浅色底，黑色连线和文字才清晰。 */
+.media-lightbox__canvas svg { background: #fff; border-radius: var(--radius-sm); }
 .markdown-body del { color: var(--text-muted); }
 .markdown-icon { display: inline-flex; align-items: center; justify-content: center; width: 1.15em; height: 1.15em; margin: 0 .18em; color: var(--accent); vertical-align: -.2em; }
 .markdown-icon__svg { width: 100%; height: 100%; }
