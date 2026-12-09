@@ -770,3 +770,18 @@ test("代码块中的公式使用浅色前景并适配打印", () => {
   assert.match(css, /\.code-block \.markdown-math--block[^{]*\{[^}]*color:\s*var\(--code-text\)/);
   assert.match(css, /@media print[\s\S]*?\.code-block \.markdown-math--block[^{]*\{[^}]*color:\s*#111/);
 });
+
+test("任务列表隐藏列表标记并让复选框对齐第一行", () => {
+  const css = fs.readFileSync(path.join(root, "styles.css"), "utf8");
+  const dom = new JSDOM(`<style>${css}</style><div class="markdown-body"><ul><li id="item" class="task-list-item"><label id="label" class="task-item"><input id="box" type="checkbox" disabled checked />任务文字</label></li></ul></div>`);
+  try {
+    const { window } = dom;
+    const style = (id) => window.getComputedStyle(window.document.getElementById(id));
+    // 任务项用复选框代替列表标记，避免圆点/数字与复选框重复。
+    assert.match(css, /\.markdown-body li\.task-list-item[^{]*\{[^}]*list-style:\s*none/);
+    // 长文本换行时复选框保持在第一行，而不是垂直居中于整段文字。
+    assert.equal(style("label").display, "flex");
+    assert.equal(style("label").alignItems, "flex-start");
+    assert.notEqual(style("box").marginTop, "0px");
+  } finally { dom.window.close(); }
+});

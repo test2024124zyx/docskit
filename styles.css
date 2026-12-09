@@ -421,7 +421,10 @@ body[data-theme="dark"] .swatch--ink { color: #fff; }
 .markdown-body ul, .markdown-body ol { margin: 9px 0 22px; padding-left: 24px; color: var(--text-soft); }
 .markdown-body li { padding-left: 4px; margin: 6px 0; line-height: 1.8; }
 .markdown-body li::marker { color: var(--accent); }
-.markdown-body .task-item { display: inline-flex; align-items: center; gap: 8px; }
+/* 任务项用复选框代替列表标记，长文本换行时复选框保持对齐第一行。 */
+.markdown-body li.task-list-item { padding-left: 0; list-style: none; }
+.markdown-body .task-item { display: flex; align-items: flex-start; gap: 8px; }
+.markdown-body .task-item > input[type="checkbox"] { flex: 0 0 auto; margin-top: .4em; }
 .markdown-body input[type="checkbox"] { accent-color: var(--accent); }
 .markdown-body blockquote { margin: 22px 0; padding: 12px 17px; color: var(--text-soft); background: var(--accent-pale); border-left: 3px solid var(--accent); border-radius: 0 5px 5px 0; }
 .markdown-body blockquote p { margin: 0; }

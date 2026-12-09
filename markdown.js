@@ -854,7 +854,11 @@ function renderBlocks(nodes, context, options = {}, state = createRenderState(),
     if (node.type === "list") {
       const tag = node.ordered ? "ol" : "ul";
       const start = node.ordered && node.start !== 1 ? ` start="${node.start}"` : "";
-      return `<${tag}${start}>${node.items.map((item) => `<li>${renderListItem(item, context, state, renderOptions)}</li>`).join("")}</${tag}>`;
+      return `<${tag}${start}>${node.items.map((item) => {
+        // 任务项隐藏列表标记，避免与复选框重复；普通项保持原有列表语义。
+        const itemClass = item.task === null ? "" : ' class="task-list-item"';
+        return `<li${itemClass}>${renderListItem(item, context, state, renderOptions)}</li>`;
+      }).join("")}</${tag}>`;
     }
     if (node.type === "table") {
       const align = (cell, index) => node.alignment[index] ? ` style="text-align:${node.alignment[index]}"` : "";

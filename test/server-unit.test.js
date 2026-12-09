@@ -819,3 +819,17 @@ test("索引在监听不可用时按间隔轮询文档元数据，并跳过超�
     }
   });
 });
+
+test("任务列表渲染为只读复选框并隐藏列表标记", () => {
+  const html = renderMarkdown("- [x] 已完成\n- [ ] 待办\n  - [X] 嵌套完成\n\n1. [ ] 有序待办", "tasks.md").html;
+  assert.equal((html.match(/class="task-list-item"/g) || []).length, 4);
+  assert.match(html, /<input type="checkbox" disabled checked \/>已完成/);
+  assert.match(html, /<input type="checkbox" disabled \/>待办/);
+  assert.match(html, /<input type="checkbox" disabled checked \/>嵌套完成/);
+  assert.match(html, /<input type="checkbox" disabled \/>有序待办/);
+  // GFM 要求标记后至少一个空白；普通列表项不应被当作任务。
+  assert.doesNotMatch(renderMarkdown("- [x]紧贴文字", "tasks.md").html, /task-item/);
+  assert.doesNotMatch(renderMarkdown("- 普通项", "tasks.md").html, /task-list-item/);
+  // 任务文字仍按纯文本转义。
+  assert.match(renderMarkdown("- [x] <img src=x>", "tasks.md").html, /&lt;img src=x&gt;/);
+});

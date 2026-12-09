@@ -772,6 +772,9 @@ h1 { margin: 0 0 16px; font-size: 32px; }
 h2 { margin: 40px 0 14px; font-size: 24px; }
 h3 { margin: 28px 0 12px; font-size: 20px; }
 p, ul, ol, blockquote { max-width: 100%; }
+.task-list-item { padding-left: 0; list-style: none; }
+.task-item { display: flex; align-items: flex-start; gap: 8px; }
+.task-item > input[type="checkbox"] { flex: 0 0 auto; margin-top: .4em; }
 a { color: #2563eb; }
 .doc-header { margin-bottom: 24px; padding-bottom: 20px; border-bottom: 1px solid #e5e7eb; }
 .section-kicker, .doc-meta { color: #6b7280; font-size: 12px; }
