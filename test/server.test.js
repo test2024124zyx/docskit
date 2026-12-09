@@ -188,7 +188,8 @@ test("配置、全文搜索和并发请求正常工作", async () => {
     config: {
       site: { title: "测试站点" },
       topbar: { links: [{ label: "指南", path: "guide/intro.md", icon: "rocket" }] },
-      sidebar: { icons: { guide: "blocks", "guide/intro.md": "pencil-line" } }
+      sidebar: { icons: { guide: "blocks", "guide/intro.md": "pencil-line" } },
+      search: { synonyms: { "正文搜索词": ["替代搜索词"] } }
     }
   }, async ({ baseUrl }) => {
     const payloads = await Promise.all(Array.from({ length: 12 }, () => requestJson(baseUrl, "/api/bootstrap")));
@@ -209,6 +210,12 @@ test("配置、全文搜索和并发请求正常工作", async () => {
     const emptyPage = await requestJson(baseUrl, `/api/search?q=${encodeURIComponent("正文搜索词")}&limit=1&offset=1`);
     assert.deepEqual(emptyPage.results, []);
     assert.equal(emptyPage.total, 1);
+    const synonym = await requestJson(baseUrl, `/api/search?q=${encodeURIComponent("替代搜索词")}`);
+    assert.deepEqual(synonym.results.map((result) => result.path), ["guide/intro.md"]);
+    const filtered = await requestJson(baseUrl, `/api/search?q=${encodeURIComponent("正文搜索词")}&dir=guide`);
+    assert.deepEqual(filtered.results.map((result) => result.path), ["guide/intro.md"]);
+    const emptyDir = await requestJson(baseUrl, `/api/search?q=${encodeURIComponent("正文搜索词")}&dir=missing`);
+    assert.deepEqual(emptyDir.results, []);
     const document = await requestJson(baseUrl, `/api/document?path=${encodeURIComponent("guide/intro.md")}`);
     assert.match(document.html, /这里包含正文搜索词/);
   });

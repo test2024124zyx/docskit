@@ -25,6 +25,7 @@ openapi: ../specs/search.yaml
 | `q` | string | 否 | 空字符串 | 最多 200 个字符 | 多个词以空白分隔，查询会按中文分词；命中一半以上关键词即可返回，完整命中优先；空值返回空列表 |
 | `limit` | integer | 否 | `30` | 1-100 | 每页返回条数，超过上限时按 100 处理 |
 | `offset` | integer | 否 | `0` | ≥ 0 | 分页偏移量，用于加载更多结果 |
+| `dir` | string | 否 | 空字符串 | 文档相对目录 | 只返回该目录及其子目录下的文档；空值搜索全部 |
 
 ## 3. 成功响应规范
 
@@ -33,6 +34,7 @@ HTTP `200`，`Content-Type: application/json; charset=utf-8`。
 | 字段 | 类型 | 必出 | 说明 |
 | --- | --- | --- | --- |
 | `query` | string | 是 | 原始查询字符串 |
+| `dir` | string | 是 | 本次使用的目录过滤条件，空字符串表示全部 |
 | `total` | integer | 是 | 匹配结果总数，用于判断是否还能加载更多 |
 | `offset` | integer | 是 | 本次返回的偏移量 |
 | `limit` | integer | 是 | 本次返回的条数上限 |
@@ -50,7 +52,7 @@ HTTP `200`，`Content-Type: application/json; charset=utf-8`。
 | `results[].iconColors` | array | 否 | 图标配色 |
 
 ```json
-{"query":"不存在的关键词","total":0,"offset":0,"limit":30,"results":[]}
+{"query":"不存在的关键词","dir":"","total":0,"offset":0,"limit":30,"results":[]}
 ```
 
 ## 4. 失败响应与错误码
@@ -59,7 +61,7 @@ HTTP `200`，`Content-Type: application/json; charset=utf-8`。
 
 | HTTP 状态码 | 错误信息 | 触发条件与处理 |
 | --- | --- | --- |
-| `400` | 搜索关键词过长 | `q` 超过 200 个字符，缩短查询 |
+| `400` | 搜索关键词过长 / 无效目录 | `q` 超过 200 个字符，或目录参数包含非法路径，修正后重试 |
 | `422` | 索引约束错误信息 | 目录层级、文档数量、字节预算或 API 服务器配置不合法 |
 | `500` | 服务器内部错误 | 首次索引建立失败且没有可用旧索引，检查服务日志及文档配置 |
 | `503` | 站点配置无效或无法读取 | 没有上一份可用配置，修复站点配置 |

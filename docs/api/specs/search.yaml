@@ -40,6 +40,13 @@ paths:
             type: integer
             minimum: 0
             default: 0
+        - in: query
+          name: dir
+          description: 只返回该目录及其子目录下的文档，空值搜索全部。
+          required: false
+          schema:
+            type: string
+            default: ''
       responses:
         '200':
           description: 查询完成。
@@ -47,10 +54,13 @@ paths:
             application/json:
               schema:
                 type: object
-                required: [query, total, offset, limit, results]
+                required: [query, dir, total, offset, limit, results]
                 properties:
                   query:
                     type: string
+                  dir:
+                    type: string
+                    description: 本次使用的目录过滤条件。
                   total:
                     type: integer
                     description: 匹配结果总数。
@@ -67,12 +77,13 @@ paths:
                       $ref: '#/components/schemas/SearchResult'
               example:
                 query: 不存在的关键词
+                dir: ''
                 total: 0
                 offset: 0
                 limit: 30
                 results: []
         '400':
-          description: 查询超过 200 个字符。
+          description: 查询超过 200 个字符，或目录参数包含非法路径。
           content:
             application/json:
               schema:

@@ -406,6 +406,25 @@ test("搜索支持加载更多并保留已加载结果", async () => {
   } finally { mounted.cleanup(); }
 });
 
+test("搜索提供目录筛选并记录最近搜索", async () => {
+  const result = { path: "guide/api.md", title: "接口", description: "", snippet: "认证", hash: "", sectionTitle: "", icon: "file-text" };
+  const mounted = await mount({ searchResults: [result] });
+  try {
+    const { document, window, requests } = mounted;
+    document.querySelector('[data-action="open-search"]').click();
+    const filters = document.querySelectorAll(".search-filter");
+    assert.ok(filters.length >= 2);
+    const input = document.querySelector("#search-input");
+    input.value = "认证";
+    input.dispatchEvent(new window.Event("input", { bubbles: true }));
+    await delay(240);
+    assert.match(window.localStorage.getItem("docskit-search-recent") || "", /认证/);
+    document.querySelector(".search-filter:not(.is-active)").click();
+    await delay(80);
+    assert.ok(requests.some((url) => url.includes("dir=guide")), "目录筛选应传给搜索接口");
+  } finally { mounted.cleanup(); }
+});
+
 test("代码组同步语言并支持方向键，复制Markdown保留原始正文", async () => {
   const group = (suffix) => `<div class="markdown-code-group" data-code-group="sdk"><div role="tablist"><button role="tab" data-code-tab data-code-language="js" id="tab-js-${suffix}" aria-controls="panel-js-${suffix}" aria-selected="true">JavaScript</button><button role="tab" data-code-tab data-code-language="go" id="tab-go-${suffix}" aria-controls="panel-go-${suffix}" aria-selected="false" tabindex="-1">Go</button></div><div role="tabpanel" data-code-panel id="panel-js-${suffix}">js示例</div><div role="tabpanel" data-code-panel id="panel-go-${suffix}" hidden>go示例</div></div>`;
   const original = "## 接口\n\n```go\nfmt.Println(1)\n```";

@@ -359,7 +359,7 @@ const MAX_SEARCH_RESULT_LIMIT = 100;
 
 function makeSearchResults(documents, query, config) {
   const byPath = new Map(documents.map((document) => [document.path, document]));
-  return searchDocuments(documents, query, { limit: MAX_SEARCH_RESULT_LIMIT }).map((result) => {
+  return searchDocuments(documents, query, { limit: MAX_SEARCH_RESULT_LIMIT, synonyms: config.search?.synonyms }).map((result) => {
     const icon = documentIcon(config, byPath.get(result.path));
     return { ...result, icon: icon.name, iconColor: icon.color, iconColors: icon.colors };
   });
@@ -373,7 +373,7 @@ function cachedSearchResults(documents, query, config) {
     entries = new Map();
     searchCache.set(documents, entries);
   }
-  const key = `${normalized}\0${JSON.stringify(config.sidebar)}`;
+  const key = `${normalized}\0${JSON.stringify(config.sidebar)}\0${JSON.stringify(config.search?.synonyms || {})}`;
   if (entries.has(key)) return entries.get(key);
   const results = makeSearchResults(documents, normalized, config);
   entries.set(key, results);
@@ -456,6 +456,9 @@ function publicConfig(config, options = {}) {
         enabled: runtime && proxy.enabled !== false,
         allow: Array.isArray(proxy.allow) ? proxy.allow : []
       }
+    },
+    search: {
+      synonyms: isObject(config.search?.synonyms) ? config.search.synonyms : {}
     }
   };
 }
@@ -649,12 +652,15 @@ async function handleRequest(request, response, options = {}) {
   if (requestUrl.pathname === "/api/search") {
     const query = requestUrl.searchParams.get("q") || "";
     if (query.length > MAX_SEARCH_QUERY_LENGTH) return jsonResponse(response, 400, { error: "搜索关键词过长" }, { request, cacheControl: "no-store" });
+    const dir = normalizeRelative(requestUrl.searchParams.get("dir") || "");
+    if (dir.split("/").includes("..") || dir.includes("\0")) return jsonResponse(response, 400, { error: "无效目录" }, { request, cacheControl: "no-store" });
     const offset = Math.max(0, Number.parseInt(requestUrl.searchParams.get("offset") || "0", 10) || 0);
     const requestedLimit = Number.parseInt(requestUrl.searchParams.get("limit") || String(SEARCH_RESULT_LIMIT), 10);
     const limit = Math.min(Math.max(Number.isSafeInteger(requestedLimit) ? requestedLimit : SEARCH_RESULT_LIMIT, 1), MAX_SEARCH_RESULT_LIMIT);
     const { documents } = await loadIndex();
     const all = cachedSearchResults(documents, query, config);
-    return jsonResponse(response, 200, { query, results: all.slice(offset, offset + limit), total: all.length, offset, limit }, { request });
+    const filtered = dir ? all.filter((result) => result.path === dir || result.path.startsWith(`${dir}/`)) : all;
+    return jsonResponse(response, 200, { query, results: filtered.slice(offset, offset + limit), total: filtered.length, offset, limit, dir }, { request });
   }
 
   if (requestUrl.pathname === "/api/asset") {

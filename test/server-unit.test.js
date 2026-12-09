@@ -121,6 +121,9 @@ test("配置、参数、路径和 Markdown 辅助函数处理边界值", async (
   assert.deepEqual(config.markdown.code, { highlight: true, lineNumbers: true, copy: true, wrap: false });
   const customCodeConfig = mergeConfig({ markdown: { code: { highlight: "yes", lineNumbers: false, copy: false, wrap: true } } });
   assert.deepEqual(customCodeConfig.markdown.code, { highlight: true, lineNumbers: false, copy: false, wrap: true });
+  const searchConfig = mergeConfig({ search: { synonyms: { " 安装 ": ["部署", "", "部署", "install"], bad: "x" } } });
+  assert.deepEqual(searchConfig.search.synonyms, { "安装": ["部署", "install"] });
+  assert.deepEqual(mergeConfig({}).search.synonyms, {});
   assert.equal(mergeConfig(null).sidebar.sort, DEFAULT_CONFIG.sidebar.sort);
 
   assert.equal(resolveFromRoot(), PROJECT_DIR);

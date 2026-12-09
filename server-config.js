@@ -80,6 +80,9 @@ const DEFAULT_CODE_CONFIG = {
   copy: true,
   wrap: false
 };
+const MAX_SEARCH_SYNONYMS = 100;
+const MAX_SEARCH_SYNONYM_VALUES = 10;
+const MAX_SEARCH_SYNONYM_LENGTH = 40;
 const DEFAULT_CONFIG = {
   docsDir: DEFAULT_DOCS_DIR,
   home: "",
@@ -120,6 +123,9 @@ const DEFAULT_CONFIG = {
   },
   markdown: {
     code: DEFAULT_CODE_CONFIG
+  },
+  search: {
+    synonyms: {}
   },
   sidebar: {
     sort: DEFAULT_SORT_MODE,
@@ -268,6 +274,30 @@ function normalizeApiConfig(value) {
   };
 }
 
+function normalizeSearchSynonyms(value) {
+  if (!isObject(value)) return {};
+  const result = {};
+  let count = 0;
+  for (const [rawKey, rawValues] of Object.entries(value)) {
+    if (count >= MAX_SEARCH_SYNONYMS) break;
+    const key = typeof rawKey === "string" ? rawKey.trim() : "";
+    if (!key || key.length > MAX_SEARCH_SYNONYM_LENGTH || !Array.isArray(rawValues)) continue;
+    const values = [...new Set(rawValues
+      .filter((item) => typeof item === "string")
+      .map((item) => item.trim())
+      .filter((item) => item && item.length <= MAX_SEARCH_SYNONYM_LENGTH))].slice(0, MAX_SEARCH_SYNONYM_VALUES);
+    if (!values.length) continue;
+    result[key] = values;
+    count += 1;
+  }
+  return result;
+}
+
+function normalizeSearchConfig(value) {
+  const input = isObject(value) ? value : {};
+  return { synonyms: normalizeSearchSynonyms(input.synonyms) };
+}
+
 function normalizeIconPalette(value) {
   const source = Array.isArray(value) ? value : DEFAULT_ICON_PALETTE;
   const palette = source.map(normalizeColorValue).filter(Boolean);
@@ -393,7 +423,8 @@ function mergeConfig(source) {
       code: normalizeCodeConfig(markdownInput.code)
     },
     sidebar: { ...sidebar, iconColor: normalizeColorValue(sidebar.iconColor) },
-    api: normalizeApiConfig(input.api)
+    api: normalizeApiConfig(input.api),
+    search: normalizeSearchConfig(input.search)
   };
 }
 
@@ -534,6 +565,9 @@ module.exports = {
   MAX_PROXY_CONCURRENT,
   MAX_PROXY_ORIGINS,
   MAX_PROXY_ORIGIN_BYTES,
+  MAX_SEARCH_SYNONYMS,
+  MAX_SEARCH_SYNONYM_VALUES,
+  MAX_SEARCH_SYNONYM_LENGTH,
   DEFAULT_CONFIG,
   cliArgs,
   port,
@@ -549,6 +583,8 @@ module.exports = {
   normalizeProxyOrigin,
   normalizeProxyOrigins,
   normalizeApiConfig,
+  normalizeSearchConfig,
+  normalizeSearchSynonyms,
   mergeConfig,
   resolveFromRoot,
   pathSetting,

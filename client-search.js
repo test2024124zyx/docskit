@@ -9,12 +9,16 @@
   const status = document.querySelector("#search-status");
   const SEARCH_DELAY_MS = 180;
   const SEARCH_LIMIT = 30;
+  const RECENT_SEARCH_KEY = "docskit-search-recent";
+  const MAX_RECENT_SEARCHES = 6;
   const searchCore = window.DocsKitSearch || (typeof require === "function" ? require("./search-core.js") : null);
   let currentQuery = "";
   let phase = "idle";
   let focusTimer;
   let searchHasMore = false;
   let moreButton = null;
+  let currentDir = "";
+  let filters = null;
 
   function moreControl() {
     if (moreButton) return moreButton;
@@ -29,6 +33,131 @@
 
   function setMoreVisible(visible) {
     moreControl().hidden = !visible;
+  }
+
+  function readRecentSearches() {
+    try {
+      const parsed = JSON.parse(window.localStorage.getItem(RECENT_SEARCH_KEY) || "[]");
+      return Array.isArray(parsed) ? parsed.filter((item) => typeof item === "string" && item) : [];
+    } catch { return []; }
+  }
+
+  function rememberSearch(query) {
+    const value = String(query || "").trim();
+    if (!value) return;
+    try {
+      const next = [value, ...readRecentSearches().filter((item) => item !== value)].slice(0, MAX_RECENT_SEARCHES);
+      window.localStorage.setItem(RECENT_SEARCH_KEY, JSON.stringify(next));
+    } catch { /* 隐私模式或配额不足时忽略 */ }
+  }
+
+  function ensureFilters() {
+    if (filters) return filters;
+    filters = document.createElement("div");
+    filters.className = "search-filters";
+    filters.hidden = true;
+    document.querySelector(".search-input-wrap").after(filters);
+    return filters;
+  }
+
+  function renderDirectoryFilters() {
+    const container = ensureFilters();
+    const directories = (state.tree || []).filter((node) => node.type === "directory");
+    container.replaceChildren();
+    container.hidden = directories.length === 0;
+    if (!directories.length) return;
+    for (const directory of [{ path: "", title: "全部" }, ...directories]) {
+      const button = document.createElement("button");
+      button.type = "button";
+      button.className = "search-filter";
+      button.textContent = directory.title || directory.path;
+      button.classList.toggle("is-active", currentDir === directory.path);
+      button.setAttribute("aria-pressed", String(currentDir === directory.path));
+      button.addEventListener("click", () => {
+        if (currentDir === directory.path) return;
+        currentDir = directory.path;
+        renderDirectoryFilters();
+        if (currentQuery) runSearch(currentQuery);
+        else renderRecentSearches();
+      });
+      container.append(button);
+    }
+  }
+
+  function renderRecentSearches() {
+    results.innerHTML = "";
+    setMoreVisible(false);
+    const recent = readRecentSearches();
+    const wrap = document.createElement("div");
+    wrap.className = "search-suggestions";
+    const hint = document.createElement("p");
+    hint.className = "search-suggestions__hint";
+    hint.textContent = recent.length ? "最近搜索" : "输入关键词，搜索全部 Markdown 文档";
+    wrap.append(hint);
+    if (recent.length) {
+      const list = document.createElement("div");
+      list.className = "search-suggestions__list";
+      for (const query of recent) {
+        const button = document.createElement("button");
+        button.type = "button";
+        button.className = "search-suggestion";
+        button.textContent = query;
+        button.addEventListener("click", () => {
+          input.value = query;
+          currentQuery = query;
+          runSearch(query);
+        });
+        list.append(button);
+      }
+      const clear = document.createElement("button");
+      clear.type = "button";
+      clear.className = "search-suggestion search-suggestion--clear";
+      clear.textContent = "清除记录";
+      clear.addEventListener("click", () => {
+        try { window.localStorage.removeItem(RECENT_SEARCH_KEY); } catch { /* 忽略 */ }
+        renderRecentSearches();
+      });
+      list.append(clear);
+      wrap.append(list);
+    }
+    results.append(wrap);
+  }
+
+  function renderEmptySearch() {
+    results.innerHTML = "";
+    setMoreVisible(false);
+    const empty = document.createElement("div");
+    empty.className = "search-empty";
+    const message = document.createElement("p");
+    message.textContent = "没有找到相关内容，试试其他关键词";
+    empty.append(message);
+    const terms = searchCore?.tokenizeQuery ? searchCore.tokenizeQuery(currentQuery) : [];
+    if (terms.length > 1) {
+      const suggest = document.createElement("button");
+      suggest.type = "button";
+      suggest.className = "search-suggestion";
+      suggest.textContent = `只搜索「${terms[0]}」`;
+      suggest.addEventListener("click", () => {
+        input.value = terms[0];
+        currentQuery = terms[0];
+        runSearch(terms[0]);
+      });
+      empty.append(suggest);
+    }
+    if (currentDir) {
+      const clearDir = document.createElement("button");
+      clearDir.type = "button";
+      clearDir.className = "search-suggestion search-suggestion--clear";
+      clearDir.textContent = "清除目录筛选";
+      clearDir.addEventListener("click", () => {
+        currentDir = "";
+        renderDirectoryFilters();
+        runSearch(currentQuery);
+      });
+      empty.append(clearDir);
+    }
+    results.append(empty);
+    announce("没有找到相关内容");
   }
 
   function announce(message) {
@@ -62,10 +191,11 @@
     document.querySelector(".app-shell").setAttribute("inert", "");
     input.setAttribute("aria-expanded", "true");
     input.value = currentQuery = "";
+    currentDir = "";
     clearSelection("idle");
     searchHasMore = false;
-    setMoreVisible(false);
-    results.innerHTML = '<span class="search-empty">输入关键词，搜索全部 Markdown 文档</span>';
+    renderDirectoryFilters();
+    renderRecentSearches();
     announce("输入关键词搜索文档");
     focusTimer = window.setTimeout(() => input.focus(), 20);
   }
@@ -103,9 +233,7 @@
     const items = state.searchResults;
     results.innerHTML = "";
     if (!items.length) {
-      results.innerHTML = '<span class="search-empty">没有找到相关内容，试试其他关键词</span>';
-      setMoreVisible(false);
-      announce("没有找到相关内容");
+      renderEmptySearch();
       return;
     }
     items.forEach((result, index) => {
@@ -174,9 +302,15 @@
   async function fetchSearchPage(query, offset, controller) {
     if (staticBuildData()) {
       const documents = await loadStaticSearchIndex();
-      return searchCore.searchDocuments(documents, query, { limit: SEARCH_LIMIT + 1, offset });
+      return searchCore.searchDocuments(documents, query, {
+        limit: SEARCH_LIMIT + 1,
+        offset,
+        dir: currentDir,
+        synonyms: state.config.search?.synonyms
+      });
     }
-    const payload = await requestJson(`/api/search?q=${encodeURIComponent(query)}&offset=${offset}&limit=${SEARCH_LIMIT + 1}`, controller ? { signal: controller.signal } : {});
+    const dirParam = currentDir ? `&dir=${encodeURIComponent(currentDir)}` : "";
+    const payload = await requestJson(`/api/search?q=${encodeURIComponent(query)}&offset=${offset}&limit=${SEARCH_LIMIT + 1}${dirParam}`, controller ? { signal: controller.signal } : {});
     return payload.results || [];
   }
 
@@ -188,8 +322,7 @@
     currentQuery = normalized;
     if (!append) clearSelection(normalized ? "loading" : "idle");
     if (!normalized) {
-      results.innerHTML = '<span class="search-empty">输入关键词，搜索全部 Markdown 文档</span>';
-      setMoreVisible(false);
+      renderRecentSearches();
       announce("输入关键词搜索文档");
       return;
     }
@@ -215,6 +348,7 @@
       const existing = new Set(state.searchResults.map((result) => `${result.path}\0${result.hash || ""}`));
       const next = page.slice(0, SEARCH_LIMIT).filter((result) => !existing.has(`${result.path}\0${result.hash || ""}`));
       state.searchResults = append ? [...state.searchResults, ...next] : next;
+      if (!append && next.length) rememberSearch(normalized);
       searchHasMore = page.length > SEARCH_LIMIT;
       renderSearchResults({ hasMore: searchHasMore });
     } catch (error) {
@@ -247,7 +381,8 @@
     clearSelection(currentQuery ? "loading" : "idle");
     searchHasMore = false;
     setMoreVisible(false);
-    results.innerHTML = `<span class="search-empty">${currentQuery ? "正在搜索正文..." : "输入关键词，搜索全部 Markdown 文档"}</span>`;
+    if (currentQuery) results.innerHTML = '<span class="search-empty">正在搜索正文...</span>';
+    else renderRecentSearches();
     if (!event.isComposing) state.searchTimer = window.setTimeout(() => runSearch(input.value), SEARCH_DELAY_MS);
   });
   input.addEventListener("compositionend", () => { cancelSearch(); state.searchTimer = window.setTimeout(() => runSearch(input.value), SEARCH_DELAY_MS); });

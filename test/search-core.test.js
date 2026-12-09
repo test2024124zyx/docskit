@@ -62,3 +62,18 @@ test("摘要围绕命中词生成", () => {
   assert.match(result.snippet, /安装/);
   assert.match(result.hash, /^#section$/);
 });
+
+test("同义词扩展可以命中替代词", () => {
+  const documents = [document("deploy.md", "部署指南", "如何部署服务")];
+  const results = search.searchDocuments(documents, "安装", { synonyms: { "安装": ["部署"] } });
+  assert.equal(results.length, 1);
+  assert.equal(results[0].path, "deploy.md");
+  assert.equal(results[0].partial, false);
+});
+
+test("目录过滤只返回指定目录下的文档", () => {
+  const documents = [document("guide/a.md", "指南", "内容"), document("api/b.md", "接口", "内容"), document("root.md", "首页", "内容")];
+  const results = search.searchDocuments(documents, "内容", { dir: "guide" });
+  assert.deepEqual(results.map((item) => item.path), ["guide/a.md"]);
+  assert.deepEqual(search.searchDocuments(documents, "内容", { dir: "missing" }), []);
+});

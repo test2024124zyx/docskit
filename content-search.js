@@ -1,7 +1,7 @@
 "use strict";
 
 const { parseMarkdown, stripMarkdown, slugify } = require("./markdown");
-const { normalizeSearchText } = require("./search-core");
+const { normalizeSearchText, countTerms } = require("./search-core");
 
 // 直接遍历渲染器的语法树，确保代码内容与章节锚点不会在索引时丢失。
 function buildSearchFields(body, documentPath) {
@@ -42,7 +42,15 @@ function buildSearchFields(body, documentPath) {
   if (current.id || current.text.trim() || current.code.trim()) sections.push(current);
   const normalized = sections.map((section) => ({ ...section, text: section.text.trim(), code: section.code.trim() }));
   const plainBody = normalized.map((section) => [section.title, section.text, section.code].filter(Boolean).join("\n")).join("\n");
-  return { plainBody, searchText: normalizeSearchText(plainBody), sections: normalized };
+  // 词频统计用于 BM25 评分；章节仍保留原文用于摘要和锚点。
+  const termCounts = Object.create(null);
+  let termLength = 0;
+  for (const section of normalized) {
+    const counts = countTerms(`${section.title}\n${section.text}\n${section.code}`);
+    for (const [term, count] of Object.entries(counts)) termCounts[term] = (termCounts[term] || 0) + count;
+    termLength += Object.values(counts).reduce((sum, count) => sum + count, 0);
+  }
+  return { plainBody, searchText: normalizeSearchText(plainBody), sections: normalized, termCounts, termLength };
 }
 
 module.exports = { buildSearchFields };
