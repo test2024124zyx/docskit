@@ -276,7 +276,7 @@ test("前端静态模式从共享 Bootstrap 加载导航数据", async () => {
   }
 });
 
-test("前端菜单收缩会归零高度并递归刷新父级，手风琴只折叠同级目录", async () => {
+test("前端菜单收缩会归零高度并迭代刷新父级，手风琴只折叠同级目录", async () => {
   const mounted = await mountFrontend({ config: baseConfig, tree: baseTree(), documents: [], defaultPath: "guide/intro.md", documentData: baseDocument() });
   try {
     assert.ok(mounted.window.__scrollIntoViewCalls.some((call) => call.options?.block === "nearest"));

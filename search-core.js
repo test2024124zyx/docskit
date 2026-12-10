@@ -21,6 +21,20 @@
   const BM25_B = 0.75;
   const termStatsCache = new WeakMap();
   const documentStatsCache = new WeakMap();
+  let wordSegmenter;
+  let wordSegmenterReady = false;
+
+  // 分词器创建成本较高，索引和查询共用同一实例；不支持 Intl.Segmenter 时回退到分隔符分词。
+  function getWordSegmenter() {
+    if (wordSegmenterReady) return wordSegmenter;
+    wordSegmenterReady = true;
+    try {
+      wordSegmenter = typeof Intl !== "undefined" && typeof Intl.Segmenter === "function"
+        ? new Intl.Segmenter("zh", { granularity: "word" })
+        : null;
+    } catch { wordSegmenter = null; }
+    return wordSegmenter;
+  }
 
   // NFKC 统一全角/半角，小写和空白归一保证查询与索引使用同一形态。
   function normalizeSearchText(value) {
@@ -36,8 +50,8 @@
     if (!normalized) return [];
     let tokens = [];
     try {
-      if (typeof Intl !== "undefined" && typeof Intl.Segmenter === "function") {
-        const segmenter = new Intl.Segmenter("zh", { granularity: "word" });
+      const segmenter = getWordSegmenter();
+      if (segmenter) {
         tokens = Array.from(segmenter.segment(normalized), (item) => item.isWordLike ? item.segment : "").filter(Boolean);
       }
     } catch { tokens = []; }

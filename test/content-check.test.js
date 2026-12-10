@@ -33,6 +33,14 @@ test("内容检查验证真实链接并忽略代码示例与外部链接", async
   assert.doesNotThrow(() => assertContentValid(result));
 });
 
+test("内容检查发现单个目录的直接子节点超限", async (t) => {
+  const files = {};
+  for (let index = 0; index <= 200; index += 1) files[`group/doc-${index}.md`] = `# 文档 ${index}\n`;
+  const options = await fixture(t, files);
+  const result = await checkContent(options);
+  assert.ok(result.errors.some((item) => item.code === "navigation-children"));
+});
+
 test("丢失文档、资源及本页和跨页锚点都有源文件行号", async (t) => {
   const options = await fixture(t, {
     "README.md": "---\ntitle: 首页\n---\n# 首页\n\n[丢失文档](absent.md)\n![丢失图片](absent.png)\n[跨页锚点](guide.md#不存在)\n[本页锚点](#不存在)\n",

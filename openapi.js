@@ -91,7 +91,8 @@ async function readReferenceGraph(docsDir, rootPath) {
     const content = parseSource(source, relative);
     if (relative === rootPath && (!content || typeof content !== "object" || Array.isArray(content))) throw new Error(`OpenAPI 根文件必须是对象：${relative}`);
     files.set(relative, content);
-    dependencies.push({ path: relative, size: stat.size, mtimeMs: stat.mtimeMs });
+    // ctime 一并记录，索引缓存据此判断合同文件是否变化；mtime 可能被工具保留。
+    dependencies.push({ path: relative, size: stat.size, mtimeMs: stat.mtimeMs, ctimeMs: stat.ctimeMs });
     inspectObject(content, relative, budget, () => {});
     return content;
   }

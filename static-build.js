@@ -23,6 +23,7 @@ const {
   renderRobots,
   renderSitemap,
   normalizeRelative,
+  compareNames,
   preferredDocument
 } = require("./server");
 const { writeSkillArchive } = require("./skill-archive");
@@ -237,7 +238,7 @@ async function copyPublicAssets(docsDir, outputDir) {
       if (error.code === "ENOENT") return;
       throw error;
     }
-    entries.sort((left, right) => left.name.localeCompare(right.name, "zh-CN", { numeric: true, sensitivity: "base" }));
+    entries.sort((left, right) => compareNames(left.name, right.name));
     for (const entry of entries) {
       if (entry.name.startsWith(".") || entry.name === "node_modules" || entry.isSymbolicLink()) continue;
       const relativePath = prefix ? `${prefix}/${entry.name}` : entry.name;

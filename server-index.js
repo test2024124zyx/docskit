@@ -14,9 +14,42 @@ const {
 } = require("./server-config");
 
 const MAX_INDEX_ROOTS = 4;
+// 文件扫描并发上限：让读取等待与解析重叠，同时限制大文件同时驻留的峰值内存。
+const SCAN_IO_CONCURRENCY = 16;
+// 解析缓存略高于单站点文档上限，确保扫描期间不会把本次仍可见的条目挤出缓存。
+const SCAN_CACHE_MAX_ENTRIES = MAX_DOCUMENT_COUNT + 100;
+// 名称排序复用 Collator；带选项的 localeCompare 每次比较都会重新创建 ICU 排序器。
+const NAME_COLLATOR = new Intl.Collator("zh-CN", { numeric: true, sensitivity: "base" });
 
 function compareNames(left, right) {
-  return left.localeCompare(right, "zh-CN", { numeric: true, sensitivity: "base" });
+  return NAME_COLLATOR.compare(left, right);
+}
+
+function isMarkdownName(name) {
+  return /\.(md|markdown)$/i.test(name);
+}
+
+function isIndexableName(name) {
+  return isMarkdownName(name) || /\.(json|ya?ml)$/i.test(name);
+}
+
+function fileSourceSignature(stat) {
+  return `${stat.size}:${stat.mtimeMs}:${stat.ctimeMs}`;
+}
+
+// 保持输入顺序的受限并发映射；任何一项抛错都会终止等待并向上传递。
+async function mapWithConcurrency(items, limit, mapper) {
+  const results = new Array(items.length);
+  let cursor = 0;
+  async function worker() {
+    while (cursor < items.length) {
+      const index = cursor;
+      cursor += 1;
+      results[index] = await mapper(items[index], index);
+    }
+  }
+  await Promise.all(Array.from({ length: Math.min(limit, items.length) }, () => worker()));
+  return results;
 }
 
 function creationTime(stat) {
@@ -40,8 +73,158 @@ async function scanDocuments(docsDir, options = {}) {
   const directoryMetadata = new Map();
   const signatureParts = [];
   const maxBytes = options.maxBytes ?? DEFAULT_INDEX_BYTES;
+  const cache = options.cache instanceof Map ? options.cache : null;
+  const seenCachePaths = new Set();
   let documentCount = 0;
   let contentBytes = 0;
+
+  // 缓存只保存扫描所需的最小字段；文档对象在索引和缓存之间共享，不会重复解析。
+  function remember(relativePath, entry) {
+    if (!cache) return;
+    cache.delete(relativePath);
+    cache.set(relativePath, entry);
+    // 只淘汰本次扫描不再可见的旧条目，避免把仍可复用的文档挤出缓存。
+    while (cache.size > SCAN_CACHE_MAX_ENTRIES) {
+      let evicted = false;
+      for (const key of cache.keys()) {
+        if (seenCachePaths.has(key)) continue;
+        cache.delete(key);
+        evicted = true;
+        break;
+      }
+      if (!evicted) break;
+    }
+  }
+
+  async function dependenciesMatch(dependencies) {
+    if (!dependencies?.length) return true;
+    const matches = await Promise.all(dependencies.map(async (dependency) => {
+      try {
+        const dependencyPath = path.join(docsDir, ...String(dependency.path || "").split("/"));
+        const stat = await fsp.lstat(dependencyPath);
+        return stat.isFile() && !stat.isSymbolicLink()
+          && stat.size === dependency.size
+          && stat.mtimeMs === dependency.mtimeMs
+          && (dependency.ctimeMs === undefined || stat.ctimeMs === dependency.ctimeMs);
+      } catch { return false; }
+    }));
+    return matches.every(Boolean);
+  }
+
+  async function buildEntry(record, raw) {
+    const { entry, relativePath, absolutePath, fileStat, baseName, parent } = record;
+    const sourceSignature = fileSourceSignature(fileStat);
+    const front = splitFrontMatter(raw);
+    if (front.attributes.hidden === true) {
+      return { sourceSignature, dependencies: [], hidden: true };
+    }
+    const inferredTitle = /^(readme|index)$/i.test(baseName) && parent ? humanizeName(parent) : humanizeName(entry.name);
+    const title = String(front.attributes.title || firstHeading(front.body) || inferredTitle);
+    const fields = buildSearchFields(front.body, relativePath);
+    const apiReference = front.attributes.openapi
+      ? await require("./openapi").loadApiReference(docsDir, relativePath, front.attributes.openapi) : null;
+    let apiRevision = "";
+    if (apiReference) {
+      const apiText = JSON.stringify(apiReference.spec);
+      // 契约独立于 Markdown 更新，缓存版本必须包含已打包契约本身。
+      apiRevision = createHash("sha256").update(apiText).digest("hex");
+      fields.searchText += `\n${apiReference.title}\n${apiText}`;
+      fields.sections.push({ id: "", title: apiReference.title, text: apiReference.title, code: apiText });
+    }
+    const document = {
+      type: "file", path: relativePath, title,
+      description: String(front.attributes.description || firstParagraph(front.body) || ""),
+      order: typeof front.attributes.order === "number" ? front.attributes.order : Number.MAX_SAFE_INTEGER,
+      icon: front.attributes.icon || "", hidden: false,
+      body: front.body, ...fields,
+      ...(apiReference ? { apiReference } : {}),
+      searchText: normalizeSearchText(`${title}\n${relativePath}\n${fields.searchText}`),
+      updatedAt: fileStat.mtime.toISOString(), ...creationTime(fileStat),
+      cacheKey: `${path.resolve(absolutePath)}:${fileStat.size}:${fileStat.mtimeMs}:${fileStat.ctimeMs}:${apiRevision}`
+    };
+    // 浏览器也校验目标来源，保证不支持 _headers 的静态托管遵循相同约束。
+    if (apiReference) apiReference.connectSources = apiConnectSources([document]);
+    const documentBytes = Buffer.byteLength(JSON.stringify(document));
+    return {
+      sourceSignature,
+      dependencies: apiReference?.dependencies || [],
+      document,
+      documentBytes
+    };
+  }
+
+  async function processRecords(records) {
+    for (let start = 0; start < records.length; start += SCAN_IO_CONCURRENCY) {
+      const chunk = records.slice(start, start + SCAN_IO_CONCURRENCY);
+      const cachedEntries = await Promise.all(chunk.map(async (record) => {
+        const entry = cache?.get(record.relativePath);
+        if (!entry || entry.sourceSignature !== fileSourceSignature(record.fileStat)) return null;
+        if (!entry.hidden && (!entry.document || !Number.isFinite(entry.documentBytes))) return null;
+        return await dependenciesMatch(entry.dependencies) ? entry : null;
+      }));
+      const resolved = await mapWithConcurrency(chunk, SCAN_IO_CONCURRENCY, async (record, index) => {
+        if (cachedEntries[index]) return { entry: cachedEntries[index] };
+        try {
+          return { raw: await fsp.readFile(record.absolutePath, "utf8") };
+        } catch (error) {
+          return { error };
+        }
+      });
+      for (let index = 0; index < chunk.length; index += 1) {
+        const record = chunk[index];
+        let entry = cachedEntries[index];
+        if (!entry) {
+          const result = resolved[index];
+          if (result.error) {
+            if (result.error.code === "ENOENT") continue;
+            throw result.error;
+          }
+          entry = await buildEntry(record, result.raw);
+          remember(record.relativePath, entry);
+        }
+        if (entry.hidden) continue;
+        contentBytes += entry.documentBytes;
+        if (contentBytes > maxBytes) throw createHttpError(422, "文档索引超过内容字节预算");
+        documents.push(entry.document);
+      }
+    }
+  }
+
+  async function processFileEntries(entries, directory, prefix) {
+    if (!entries.length) return;
+    const stats = await mapWithConcurrency(entries, SCAN_IO_CONCURRENCY, async (entry) => {
+      const relativePath = prefix ? `${prefix}/${entry.name}` : entry.name;
+      const absolutePath = path.join(directory, entry.name);
+      try {
+        return { entry, relativePath, absolutePath, fileStat: await fsp.lstat(absolutePath) };
+      } catch (error) {
+        return { entry, relativePath, absolutePath, error };
+      }
+    });
+    const records = [];
+    // 先按目录内的稳定顺序完成计数和原始字节预算检查，再并发读取，报错位置保持确定。
+    let pendingRawBytes = 0;
+    for (const result of stats) {
+      if (result.error) {
+        if (result.error.code === "ENOENT") continue;
+        throw result.error;
+      }
+      const { entry, relativePath, absolutePath, fileStat } = result;
+      if (!fileStat.isFile() || fileStat.isSymbolicLink()) continue;
+      signatureParts.push(`f:${relativePath}:${fileStat.size}:${fileStat.mtimeMs}:${fileStat.ctimeMs}`);
+      if (!isMarkdownName(entry.name)) continue;
+      assertDocumentCount(++documentCount, relativePath);
+      if (fileStat.size > MAX_MARKDOWN_BYTES) continue;
+      if (contentBytes + pendingRawBytes + fileStat.size > maxBytes) throw createHttpError(422, "文档索引超过内容字节预算");
+      pendingRawBytes += fileStat.size;
+      const baseName = entry.name.replace(/\.(markdown|md)$/i, "");
+      const parent = prefix ? prefix.split("/").pop() : "";
+      seenCachePaths.add(relativePath);
+      records.push({ entry, relativePath, absolutePath, fileStat, baseName, parent });
+    }
+    await processRecords(records);
+  }
+
   async function walk(directory, prefix, depth) {
     assertDirectoryDepth(depth, prefix);
     let entries;
@@ -60,65 +243,24 @@ async function scanDocuments(docsDir, options = {}) {
     directoryMetadata.set(prefix, creationTime(directoryStat));
     signatureParts.push(`d:${prefix}:${directoryStat.size}:${directoryStat.mtimeMs}:${directoryStat.ctimeMs}`);
     entries.sort((left, right) => left.isDirectory() !== right.isDirectory() ? (left.isDirectory() ? -1 : 1) : compareNames(left.name, right.name));
+    const fileEntries = [];
     for (const entry of entries) {
       if (entry.name.startsWith(".") || entry.name === "node_modules" || entry.isSymbolicLink()) continue;
       const relativePath = prefix ? `${prefix}/${entry.name}` : entry.name;
-      const absolutePath = path.join(directory, entry.name);
-      if (entry.isDirectory()) { await walk(absolutePath, relativePath, depth + 1); continue; }
-      const isDocument = /\.(md|markdown)$/i.test(entry.name);
-      if (!isDocument && !/\.(json|ya?ml)$/i.test(entry.name)) continue;
-      let fileStat;
-      let raw;
-      try {
-        fileStat = await fsp.lstat(absolutePath);
-        if (!fileStat.isFile() || fileStat.isSymbolicLink()) continue;
-        signatureParts.push(`f:${relativePath}:${fileStat.size}:${fileStat.mtimeMs}:${fileStat.ctimeMs}`);
-        if (!isDocument) continue;
-        assertDocumentCount(++documentCount, relativePath);
-        if (fileStat.size > MAX_MARKDOWN_BYTES) continue;
-        if (contentBytes + fileStat.size > maxBytes) throw createHttpError(422, "文档索引超过内容字节预算");
-        raw = await fsp.readFile(absolutePath, "utf8");
-      } catch (error) {
-        if (error.code === "ENOENT") continue;
-        throw error;
-      }
-      const front = splitFrontMatter(raw);
-      if (front.attributes.hidden === true) continue;
-      const baseName = entry.name.replace(/\.(markdown|md)$/i, "");
-      const parent = prefix ? prefix.split("/").pop() : "";
-      const inferredTitle = /^(readme|index)$/i.test(baseName) && parent ? humanizeName(parent) : humanizeName(entry.name);
-      const title = String(front.attributes.title || firstHeading(front.body) || inferredTitle);
-      const fields = buildSearchFields(front.body, relativePath);
-      const apiReference = front.attributes.openapi
-        ? await require("./openapi").loadApiReference(docsDir, relativePath, front.attributes.openapi) : null;
-      let apiRevision = "";
-      if (apiReference) {
-        const apiText = JSON.stringify(apiReference.spec);
-        // 契约独立于 Markdown 更新，缓存版本必须包含已打包契约本身。
-        apiRevision = createHash("sha256").update(apiText).digest("hex");
-        fields.searchText += `\n${apiReference.title}\n${apiText}`;
-        fields.sections.push({ id: "", title: apiReference.title, text: apiReference.title, code: apiText });
-      }
-      const document = {
-        type: "file", path: relativePath, title,
-        description: String(front.attributes.description || firstParagraph(front.body) || ""),
-        order: typeof front.attributes.order === "number" ? front.attributes.order : Number.MAX_SAFE_INTEGER,
-        icon: front.attributes.icon || "", hidden: false,
-        body: front.body, ...fields,
-        ...(apiReference ? { apiReference } : {}),
-        searchText: normalizeSearchText(`${title}\n${relativePath}\n${fields.searchText}`),
-        updatedAt: fileStat.mtime.toISOString(), ...creationTime(fileStat),
-        cacheKey: `${path.resolve(absolutePath)}:${fileStat.size}:${fileStat.mtimeMs}:${fileStat.ctimeMs}:${apiRevision}`
-      };
-      // 浏览器也校验目标来源，保证不支持 _headers 的静态托管遵循相同约束。
-      if (apiReference) apiReference.connectSources = apiConnectSources([document]);
-      // 预算包含正文、检索字段和元数据，不长期保留重复的原始 Markdown。
-      contentBytes += Buffer.byteLength(JSON.stringify(document));
-      if (contentBytes > maxBytes) throw createHttpError(422, "文档索引超过内容字节预算");
-      documents.push(document);
+      if (entry.isDirectory()) { await walk(path.join(directory, entry.name), relativePath, depth + 1); continue; }
+      if (!isIndexableName(entry.name)) continue;
+      fileEntries.push(entry);
+    }
+    // 目录始终排在文件之前，因此这里先处理完子目录再读取当前目录文件，保持原有深度优先顺序。
+    await processFileEntries(fileEntries, directory, prefix);
+  }
+
+  await walk(docsDir, "", 0);
+  if (cache) {
+    for (const key of cache.keys()) {
+      if (!seenCachePaths.has(key)) cache.delete(key);
     }
   }
-  await walk(docsDir, "", 0);
   // 在替换有效索引之前校验浏览器权限，坏服务器声明不会破坏已发布页面。
   const connectSources = apiConnectSources(documents);
   return { documents, directories, directoryMetadata, contentBytes, connectSources, filesystemSignature: signatureParts.sort().join("|") };
@@ -142,19 +284,28 @@ async function scanFilesystemSignature(docsDir) {
       return;
     }
     signatureParts.push(`d:${prefix}:${directoryStat.size}:${directoryStat.mtimeMs}:${directoryStat.ctimeMs}`);
+    entries.sort((left, right) => left.isDirectory() !== right.isDirectory() ? (left.isDirectory() ? -1 : 1) : compareNames(left.name, right.name));
+    const fileEntries = [];
     for (const entry of entries) {
       if (entry.name.startsWith(".") || entry.name === "node_modules" || entry.isSymbolicLink()) continue;
       const relativePath = prefix ? `${prefix}/${entry.name}` : entry.name;
-      const absolutePath = path.join(directory, entry.name);
-      if (entry.isDirectory()) { await walk(absolutePath, relativePath, depth + 1); continue; }
-      const isDocument = /\.(md|markdown)$/i.test(entry.name);
-      if (!isDocument && !/\.(json|ya?ml)$/i.test(entry.name)) continue;
-      let stat;
-      try { stat = await fsp.lstat(absolutePath); }
-      catch (error) { if (error.code === "ENOENT") continue; throw error; }
-      if (!stat.isFile() || stat.isSymbolicLink()) continue;
-      signatureParts.push(`f:${relativePath}:${stat.size}:${stat.mtimeMs}:${stat.ctimeMs}`);
-      if (isDocument) assertDocumentCount(++documentCount, relativePath);
+      if (entry.isDirectory()) { await walk(path.join(directory, entry.name), relativePath, depth + 1); continue; }
+      if (!isIndexableName(entry.name)) continue;
+      fileEntries.push(entry);
+    }
+    const results = await mapWithConcurrency(fileEntries, SCAN_IO_CONCURRENCY, async (entry) => {
+      const relativePath = prefix ? `${prefix}/${entry.name}` : entry.name;
+      try { return { entry, relativePath, stat: await fsp.lstat(path.join(directory, entry.name)) }; }
+      catch (error) { return { entry, relativePath, error }; }
+    });
+    for (const result of results) {
+      if (result.error) {
+        if (result.error.code === "ENOENT") continue;
+        throw result.error;
+      }
+      if (!result.stat.isFile() || result.stat.isSymbolicLink()) continue;
+      signatureParts.push(`f:${result.relativePath}:${result.stat.size}:${result.stat.mtimeMs}:${result.stat.ctimeMs}`);
+      if (isMarkdownName(result.entry.name)) assertDocumentCount(++documentCount, result.relativePath);
     }
   }
   await walk(docsDir, "", 0);
@@ -166,7 +317,8 @@ function createDocumentIndexState(docsDir) {
     docsDir, documents: [], directoryMetadata: new Map(), dirty: true, revision: 0,
     promise: null, watchers: new Map(), watchUnavailable: false, watchWarningShown: false,
     filesystemSignature: "", lastSignatureCheckAt: 0, published: false, error: null,
-    retryAt: 0, maxBytes: DEFAULT_INDEX_BYTES, contentBytes: 0, connectSources: []
+    retryAt: 0, maxBytes: DEFAULT_INDEX_BYTES, contentBytes: 0, connectSources: [],
+    documentCache: new Map()
   };
 }
 
@@ -222,6 +374,7 @@ function createDocumentIndexStore(options = {}) {
   function closeState(state) {
     for (const watcher of state.watchers.values()) watcher.close();
     state.watchers.clear();
+    state.documentCache?.clear();
   }
   async function getDocumentIndex(docsDir, settings = {}) {
     const cacheKey = path.resolve(docsDir);
@@ -253,7 +406,7 @@ function createDocumentIndexStore(options = {}) {
           state.dirty = true;
           invalidate();
         }
-        const next = await scan(state.docsDir, { maxBytes: state.maxBytes });
+        const next = await scan(state.docsDir, { maxBytes: state.maxBytes, cache: state.documentCache });
         state.documents = next.documents;
         state.directoryMetadata = next.directoryMetadata;
         state.filesystemSignature = next.filesystemSignature;

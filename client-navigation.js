@@ -15,8 +15,20 @@
   const SCROLL_KEYS = new Set(["ArrowUp", "ArrowDown", "PageUp", "PageDown", "Home", "End", " "]);
   let sidebarPreviousFocus = null;
   let tocScrollTimer;
+  // 目录节点的原始数据和深度保存在 WeakMap 中，展开时才创建直接子级 DOM。
+  const groupState = new WeakMap();
 
   function config() { return state.config?.sidebar || {}; }
+  function isReadmeFile(node) {
+    return node?.type === "file" && /(?:^|\/)(?:readme|index)\.md$/i.test(node.path);
+  }
+  function directChildGroups(container) {
+    if (!container) return [];
+    return Array.from(container.children).filter((element) => element.classList?.contains("side-nav__group"));
+  }
+  function findDirectGroup(container, groupPath) {
+    return directChildGroups(container).find((group) => group.dataset.groupPath === groupPath) || null;
+  }
   function applyNavDepth(element, depth) {
     const value = Number(config().indent);
     const indent = Number.isFinite(value) ? Math.max(0, value) : DEFAULT_NAV_INDENT;
@@ -27,17 +39,23 @@
     if (node.iconColor) element.style.setProperty("--nav-icon-color", node.iconColor);
   }
   function refreshNavHeight(group) {
-    const children = group.querySelector(":scope > .side-nav__children");
-    if (!children) return;
-    const heading = group.querySelector(":scope > .side-nav__heading");
-    children.style.maxHeight = heading?.getAttribute("aria-expanded") === "true" ? `${children.scrollHeight}px` : "0px";
-    const parent = group.parentElement?.closest(".side-nav__group");
-    if (parent) refreshNavHeight(parent);
+    // 沿父级链迭代刷新高度，避免深目录下递归调用造成调用栈和同步布局开销。
+    let current = group;
+    while (current) {
+      const children = current.querySelector(":scope > .side-nav__children");
+      const heading = current.querySelector(":scope > .side-nav__heading");
+      if (children) {
+        children.style.maxHeight = heading?.getAttribute("aria-expanded") === "true" ? `${children.scrollHeight}px` : "0px";
+      }
+      current = current.parentElement?.closest(".side-nav__group") || null;
+    }
   }
   function setGroupExpanded(group, expanded) {
     const heading = group.querySelector(":scope > .side-nav__heading");
     const children = group.querySelector(":scope > .side-nav__children");
     if (!heading || !children) return;
+    // 只有展开动作才加载直接子级，折叠分组保持空容器。
+    if (expanded) loadGroupChildren(group);
     if (!expanded && children.contains(document.activeElement)) heading.focus();
     heading.setAttribute("aria-expanded", String(expanded));
     children.classList.toggle("is-collapsed", !expanded);
@@ -66,30 +84,69 @@
     return link;
   }
   function createSideGroup(node, depth) {
+    // 只创建分组外壳；直接子级在首次展开时由 loadGroupChildren 迭代加载。
     const group = document.createElement("div");
     group.className = "side-nav__group side-nav__group--dynamic";
     group.dataset.groupPath = node.path;
     const heading = document.createElement("button");
     heading.className = "side-nav__heading";
     heading.type = "button";
-    heading.setAttribute("aria-expanded", "true");
+    heading.setAttribute("aria-expanded", "false");
     applyNavDepth(heading, depth);
     applyNodeIconColor(heading, node);
     heading.innerHTML = `<span class="side-nav__heading-label">${iconSvg(node.icon, "side-nav__icon", node.iconColors)}</span>`;
     heading.querySelector("span").appendChild(document.createTextNode(node.title));
     heading.insertAdjacentHTML("beforeend", iconSvg("chevron-down", "side-nav__chevron"));
     const children = document.createElement("div");
-    children.className = "side-nav__children side-nav__children--dynamic";
+    children.className = "side-nav__children side-nav__children--dynamic is-collapsed";
     children.id = `nav-group-${encodeURIComponent(node.path)}`;
+    children.setAttribute("aria-hidden", "true");
+    children.toggleAttribute("inert", true);
     heading.setAttribute("aria-controls", children.id);
-    (node.children || []).forEach((child) => children.appendChild(child.type === "directory" ? createSideGroup(child, depth + 1) : createSideLink(child, depth + 1)));
     group.append(heading, children);
+    groupState.set(group, { node, depth });
     const refreshParent = (event) => {
       if (event.target === children && event.propertyName === "max-height") refreshNavHeight(group);
     };
     children.addEventListener("transitionend", refreshParent);
     children.addEventListener("transitioncancel", refreshParent);
     return group;
+  }
+  function loadGroupChildren(group) {
+    const data = groupState.get(group);
+    if (!data || group.dataset.loaded === "true") return;
+    const container = group.querySelector(":scope > .side-nav__children");
+    if (!container) return;
+    const fragment = document.createDocumentFragment();
+    for (const child of data.node.children || []) {
+      fragment.appendChild(child.type === "directory" ? createSideGroup(child, data.depth + 1) : createSideLink(child, data.depth + 1));
+    }
+    container.appendChild(fragment);
+    group.dataset.loaded = "true";
+  }
+  function expandAllGroups() {
+    // 用队列逐层展开，避免递归；只有展开动作会创建直接子级。
+    const queue = directChildGroups($("#sidebar-nav"));
+    for (let index = 0; index < queue.length; index += 1) {
+      const group = queue[index];
+      setGroupExpanded(group, true);
+      queue.push(...directChildGroups(group.querySelector(":scope > .side-nav__children")));
+    }
+  }
+  function expandPathGroups(pathValue, collapseSiblings) {
+    const parts = String(pathValue || "").split("/").filter(Boolean);
+    let container = $("#sidebar-nav");
+    let matched = false;
+    for (let index = 0; index < parts.length - 1; index += 1) {
+      const groupPath = parts.slice(0, index + 1).join("/");
+      const group = findDirectGroup(container, groupPath);
+      if (!group) break;
+      matched = true;
+      if (collapseSiblings) collapseSiblingGroups(group);
+      if (group.getAttribute("aria-expanded") !== "true") setGroupExpanded(group, true);
+      container = group.querySelector(":scope > .side-nav__children");
+    }
+    return matched;
   }
   function renderSidebar() {
     const site = state.config.site || {};
@@ -104,25 +161,42 @@
     const nav = $("#sidebar-nav");
     nav.replaceChildren();
     if (!state.tree.length) nav.innerHTML = '<div class="nav-empty">文档目录中还没有 Markdown 文件</div>';
-    state.tree.forEach((node) => nav.appendChild(node.type === "directory" ? createSideGroup(node, 0) : createSideLink(node, 0)));
+    // 先离屏组装顶层节点再一次性挂载，子级只在展开时加载。
+    const fragment = document.createDocumentFragment();
+    state.tree.forEach((node) => fragment.appendChild(node.type === "directory" ? createSideGroup(node, 0) : createSideLink(node, 0)));
+    nav.appendChild(fragment);
     const indent = Number(config().indent);
     nav.style.setProperty("--nav-indent", `${Number.isFinite(indent) ? Math.max(0, indent) : DEFAULT_NAV_INDENT}px`);
-    const groups = Array.from(nav.querySelectorAll(".side-nav__group"));
-    groups.forEach((group) => setGroupExpanded(group, config().expandMode !== "accordion"));
     if (config().expandMode === "accordion") {
       const active = state.currentPath || state.defaultPath || "";
-      const matched = groups.filter((group) => active.startsWith(`${group.dataset.groupPath}/`));
-      if (matched.length) matched.forEach((group) => { collapseSiblingGroups(group); setGroupExpanded(group, true); });
-      else if (groups[0]) setGroupExpanded(groups[0], true);
+      if (!expandPathGroups(active, true)) {
+        const first = directChildGroups(nav)[0];
+        if (first) setGroupExpanded(first, true);
+      }
+    } else {
+      expandAllGroups();
     }
     $("#sidebar-footer").replaceChildren();
     syncSidebar();
   }
   function firstDocument(node) {
+    if (!node) return null;
     if (node.type === "file") return node;
     // 目录首页优先采用直接子级的 README/index，其他目录落到首篇可见文档。
-    return (node.children || []).find((child) => child.type === "file" && /(?:^|\/)(?:readme|index)\.md$/i.test(child.path))
-      || (node.children || []).map(firstDocument).find(Boolean);
+    const rootChildren = node.children || [];
+    const direct = rootChildren.find(isReadmeFile);
+    if (direct) return direct;
+    const stack = [];
+    for (let index = rootChildren.length - 1; index >= 0; index -= 1) stack.push(rootChildren[index]);
+    while (stack.length) {
+      const current = stack.pop();
+      if (current.type === "file") return current;
+      const children = current.children || [];
+      const readme = children.find(isReadmeFile);
+      if (readme) return readme;
+      for (let index = children.length - 1; index >= 0; index -= 1) stack.push(children[index]);
+    }
+    return null;
   }
   function renderBreadcrumb(data) {
     const breadcrumb = $("#breadcrumb");
@@ -258,6 +332,8 @@
     document.getElementById(id)?.scrollIntoView({ behavior: behavior === "smooth" ? motionBehavior() : behavior || motionBehavior(), block: "start" });
   }
   function setActiveNav(pathValue) {
+    // 先沿目标路径迭代展开父级，懒加载后活动文档链接才存在于 DOM 中。
+    expandPathGroups(pathValue, config().expandMode === "accordion");
     let active;
     document.querySelectorAll(".side-nav__link[data-doc-path]").forEach((link) => {
       const selected = link.dataset.docPath === pathValue;
@@ -266,7 +342,7 @@
       else link.removeAttribute("aria-current");
     });
     document.querySelectorAll(".side-nav__group[data-group-path]").forEach((group) => {
-      if (pathValue.startsWith(`${group.dataset.groupPath}/`)) {
+      if (pathValue.startsWith(`${group.dataset.groupPath}/`) && group.getAttribute("aria-expanded") !== "true") {
         if (config().expandMode === "accordion") collapseSiblingGroups(group);
         setGroupExpanded(group, true);
       }
@@ -442,8 +518,15 @@
     window.DocsKitFind?.renderAction?.(actions);
     actions.hidden = actions.children.length === 0;
     const flattened = [];
-    const visit = (nodes) => nodes.forEach((node) => node.type === "directory" ? visit(node.children || []) : flattened.push(node));
-    visit(state.tree);
+    const stack = [];
+    for (let index = state.tree.length - 1; index >= 0; index -= 1) stack.push(state.tree[index]);
+    while (stack.length) {
+      const node = stack.pop();
+      if (node.type === "directory") {
+        const children = node.children || [];
+        for (let index = children.length - 1; index >= 0; index -= 1) stack.push(children[index]);
+      } else flattened.push(node);
+    }
     const index = flattened.findIndex((node) => node.path === data.path);
     const pagination = document.createElement("nav");
     pagination.className = "doc-pagination";

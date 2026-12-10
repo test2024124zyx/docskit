@@ -252,12 +252,13 @@ test("文档索引限制目录深度和可见文档规模", async () => {
   const allowedPath = `${Array.from({ length: MAX_DIRECTORY_DEPTH }, (_, index) => `level-${index}`).join("/")}/allowed.md`;
   const tooDeepPath = `${Array.from({ length: MAX_DIRECTORY_DEPTH + 1 }, (_, index) => `level-${index}`).join("/")}/too-deep.md`;
   assert.equal(createTree([{ path: allowedPath, title: "允许", description: "", order: 1, updatedAt: "", createdAt: "", createdAtMs: 1, icon: "" }], config).length, 1);
-  assert.throws(() => createTree([{ path: tooDeepPath, title: "超深", description: "", order: 1, updatedAt: "", createdAt: "", createdAtMs: 1, icon: "" }], config), /文档目录超过 5 级/);
+  const depthError = new RegExp(`文档目录超过 ${MAX_DIRECTORY_DEPTH} 级`);
+  assert.throws(() => createTree([{ path: tooDeepPath, title: "超深", description: "", order: 1, updatedAt: "", createdAt: "", createdAtMs: 1, icon: "" }], config), depthError);
 
   await withTempDir(async (root) => {
     await writeFixture(root, allowedPath, "# 允许\n");
     await writeFixture(root, tooDeepPath, "# 超深\n");
-    await assert.rejects(() => scanDocuments(root), /文档目录超过 5 级/);
+    await assert.rejects(() => scanDocuments(root), depthError);
   });
 
   await withTempDir(async (root) => {

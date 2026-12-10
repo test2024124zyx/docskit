@@ -9,7 +9,8 @@ const { resolveExistingFile } = require("./server-filesystem");
 const { apiConnectSources } = require("./server-api-policy");
 const {
   ROOT_DIR, DEFAULT_DOCS_DIR, CONFIG_FILE_NAME, DEFAULT_CONFIG,
-  MAX_DIRECTORY_DEPTH, MAX_DOCUMENT_COUNT, MAX_MARKDOWN_BYTES, DEFAULT_INDEX_BYTES, mergeConfig
+  MAX_DIRECTORY_DEPTH, MAX_DOCUMENT_COUNT, MAX_NAVIGATION_CHILDREN, MAX_NAVIGATION_NODES,
+  MAX_MARKDOWN_BYTES, DEFAULT_INDEX_BYTES, mergeConfig
 } = require("./server-config");
 
 const FRONT_TYPES = { title: "string", description: "string", order: "number", icon: "string", hidden: "boolean", openapi: "string" };
@@ -131,6 +132,39 @@ async function readDocuments(docsDir, result, maxBytes) {
   try { await walk(docsDir, "", 0); }
   catch (error) { result.errors.push(diagnostic(docsDir, 1, "document-directory", error.message)); }
   return documents;
+}
+
+// 导航树只包含可见文档及其父目录，这里按路径迭代统计直接子节点和总节点数。
+function validateNavigationSize(documents, docsDir, result) {
+  const childCounts = new Map([["", 0]]);
+  const reported = new Set();
+  let nodes = 0;
+  function addChild(parentPath) {
+    const count = (childCounts.get(parentPath) || 0) + 1;
+    childCounts.set(parentPath, count);
+    if (count > MAX_NAVIGATION_CHILDREN && !reported.has(parentPath)) {
+      reported.add(parentPath);
+      result.errors.push(diagnostic(docsDir, 1, "navigation-children", `目录直接子节点数量超过上限 ${MAX_NAVIGATION_CHILDREN}：${parentPath || "根目录"}`));
+    }
+  }
+  for (const documentPath of documents.keys()) {
+    const segments = documentPath.split("/");
+    let parentPath = "";
+    for (let index = 0; index < segments.length - 1; index += 1) {
+      const directoryPath = parentPath ? `${parentPath}/${segments[index]}` : segments[index];
+      if (!childCounts.has(directoryPath)) {
+        childCounts.set(directoryPath, 0);
+        addChild(parentPath);
+        nodes += 1;
+      }
+      parentPath = directoryPath;
+    }
+    addChild(parentPath);
+    nodes += 1;
+  }
+  if (nodes > MAX_NAVIGATION_NODES) {
+    result.errors.push(diagnostic(docsDir, 1, "navigation-nodes", `导航节点数量超过上限 ${MAX_NAVIGATION_NODES}`));
+  }
 }
 
 function maskCode(source) {
@@ -260,6 +294,7 @@ async function checkContent(options = {}) {
   const configuration = await readConfiguration({ ...options, docsDir }, result);
   const documents = await readDocuments(docsDir, result, configuration.config?.limits?.indexBytes || DEFAULT_INDEX_BYTES);
   result.documents = documents.size;
+  validateNavigationSize(documents, docsDir, result);
   await inspectLinks(documents, docsDir, result);
   await inspectConfiguration(configuration, documents, docsDir, result);
   const apiDocuments = [];

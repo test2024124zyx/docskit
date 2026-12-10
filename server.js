@@ -7,6 +7,7 @@ const markdown = require("./markdown");
 const { startServer: startServerRuntime } = require("./server-lifecycle");
 const { createHttpError, assertNoSymlink, resolveExistingFile } = require("./server-filesystem");
 const assets = require("./server-assets");
+const compression = require("./server-compression");
 const { createSkillArchive } = require("./skill-archive");
 const { ByteBudgetCache } = require("./server-cache");
 const { imageSource, seoValues, renderRobots, renderSitemap, trustedSiteOrigin, documentPageUrl } = require("./server-seo");
@@ -45,6 +46,8 @@ const {
   INDEX_POLL_INTERVAL_MS,
   MAX_DIRECTORY_DEPTH,
   MAX_DOCUMENT_COUNT,
+  MAX_NAVIGATION_CHILDREN,
+  MAX_NAVIGATION_NODES,
   MAX_DIRECTORY_WATCHERS,
   SEARCH_CACHE_SIZE,
   DEFAULT_RENDER_CACHE_BYTES,
@@ -252,9 +255,26 @@ function sortNodes(nodes, sortMode) {
   });
 }
 
+function assertNavigationChildren(count, parentPath) {
+  if (count > MAX_NAVIGATION_CHILDREN) {
+    throw createHttpError(422, `目录直接子节点数量超过上限 ${MAX_NAVIGATION_CHILDREN}：${parentPath || "根目录"}`);
+  }
+}
+
+function assertNavigationNodes(count) {
+  if (count > MAX_NAVIGATION_NODES) throw createHttpError(422, `导航节点数量超过上限 ${MAX_NAVIGATION_NODES}`);
+}
+
 function createTree(documents, config, directoryMetadata = new Map()) {
   const root = { type: "directory", path: "", title: "", children: [] };
   const foldersByPath = new Map();
+  let navigationNodes = 0;
+  function appendChild(parent, node) {
+    assertNavigationChildren(parent.children.length + 1, parent.path);
+    parent.children.push(node);
+    navigationNodes += 1;
+    assertNavigationNodes(navigationNodes);
+  }
   assertDocumentCount(documents.length, documents[MAX_DOCUMENT_COUNT]?.path || "未知文件");
   for (const document of documents) {
     const segments = document.path.split("/");
@@ -280,12 +300,12 @@ function createTree(documents, config, directoryMetadata = new Map()) {
           children: []
         };
         foldersByPath.set(folderPath, folder);
-        current.children.push(folder);
+        appendChild(current, folder);
       }
       current = folder;
     }
     const icon = resolveIcon(config.sidebar, document.path, "file", document.icon, segments.length - 1);
-    current.children.push({
+    appendChild(current, {
       type: "file",
       path: document.path,
       title: document.title,
@@ -299,11 +319,15 @@ function createTree(documents, config, directoryMetadata = new Map()) {
       createdAtMs: document.createdAtMs
     });
   }
-  function sortTree(node) {
+  // 用栈迭代排序目录树，避免深层目录递归消耗调用栈。
+  const pending = [root];
+  while (pending.length) {
+    const node = pending.pop();
     sortNodes(node.children, config.sidebar.sort);
-    node.children.forEach((child) => { if (child.type === "directory") sortTree(child); });
+    for (const child of node.children) {
+      if (child.type === "directory") pending.push(child);
+    }
   }
-  sortTree(root);
   return root.children;
 }
 
@@ -531,16 +555,37 @@ function bodyEtag(body) {
   return `"${stableHash(body).toString(16)}-${Buffer.byteLength(body)}"`;
 }
 
+function headerValue(headers, name) {
+  const key = Object.keys(headers || {}).find((entry) => entry.toLowerCase() === name);
+  return key ? headers[key] : "";
+}
+
 function sendBody(response, status, body, headers, options = {}) {
-  const etag = options.etag || bodyEtag(body);
-  const responseHeadersValue = assets.responseHeaders({ ...headers, ETag: etag });
-  if (options.request?.headers?.["if-none-match"] === etag) {
+  const baseEtag = options.etag || bodyEtag(body);
+  const requestHeaders = options.request?.headers || {};
+  const contentType = headerValue(headers, "content-type");
+  const compressible = options.compress !== false && compression.isCompressibleType(contentType);
+  const encoding = compressible ? compression.selectEncoding(headerValue(requestHeaders, "accept-encoding"), contentType) : "";
+  const encoded = encoding ? compression.encodeBody(body, encoding) : null;
+  // 压缩表示使用独立 ETag，避免缓存把不同内容编码当成同一份响应。
+  const etag = encoded ? compression.variantEtag(baseEtag, encoding) : baseEtag;
+  const responseHeadersValue = assets.responseHeaders({
+    ...headers,
+    ETag: etag,
+    ...(compressible ? { Vary: compression.varyValue(headerValue(headers, "vary")) } : {}),
+    ...(encoded ? { "Content-Encoding": encoding } : {})
+  });
+  if (headerValue(requestHeaders, "if-none-match") === etag) {
     response.writeHead(304, responseHeadersValue);
     response.end();
     return;
   }
-  response.writeHead(status, { ...responseHeadersValue, "Content-Length": options.contentLength || Buffer.byteLength(body) });
-  response.end(options.request?.method === "HEAD" ? undefined : body);
+  const payload = encoded || body;
+  response.writeHead(status, {
+    ...responseHeadersValue,
+    "Content-Length": encoded ? encoded.length : (options.contentLength || Buffer.byteLength(body))
+  });
+  response.end(options.request?.method === "HEAD" ? undefined : payload);
 }
 
 function jsonResponse(response, status, payload, options = {}) {
@@ -777,6 +822,8 @@ module.exports = {
   INDEX_POLL_INTERVAL_MS,
   MAX_DIRECTORY_DEPTH,
   MAX_DOCUMENT_COUNT,
+  MAX_NAVIGATION_CHILDREN,
+  MAX_NAVIGATION_NODES,
   MAX_DIRECTORY_WATCHERS,
   SEARCH_CACHE_SIZE,
   parseArgs,
