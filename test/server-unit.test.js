@@ -64,6 +64,12 @@ test("Docker 镜像预构建高亮 bundle 并包含启动依赖", () => {
   const dockerfile = fs.readFileSync(path.join(PROJECT_DIR, "Dockerfile"), "utf8");
   assert.match(dockerfile, /COPY build-highlight\.js \.\//);
   assert.match(dockerfile, /RUN node build-highlight\.js/);
+  // 服务端所有本地模块都必须进入镜像，避免容器启动时才暴露缺文件。
+  const source = fs.readFileSync(path.join(PROJECT_DIR, "server.js"), "utf8");
+  const localModules = Array.from(source.matchAll(/require\("(\.\/[^"]+)"\)/g), (match) => `${match[1].slice(2)}.js`);
+  for (const moduleName of new Set(localModules)) {
+    assert.ok(dockerfile.includes(moduleName), `Dockerfile 缺少服务端模块：${moduleName}`);
+  }
 });
 
 async function withTempDir(callback) {
