@@ -35,7 +35,7 @@ async function mount({ response, width = 1200, site = {}, health, api, mermaid }
         : { results: [{ path: "guide/api.md", title: "接口", snippet: "认证接口" }] };
     return { ok: true, status: 200, json: async () => payload };
   };
-  for (const file of ["search-core.js", "code-block-core.js", "client-search.js", "client-navigation.js", "document-view.js", "client-annotation.js", "client-reading.js", "script.js"]) {
+  for (const file of ["search-core.js", "code-block-core.js", "client-search.js", "client-navigation.js", "document-view.js", "client-annotation.js", "client-reading.js", "client-llm-tools.js", "script.js"]) {
     if (fs.existsSync(path.join(root, file))) vm.runInContext(fs.readFileSync(path.join(root, file), "utf8"), dom.getInternalVMContext(), { filename: pathToFileURL(path.join(root, file)).href });
   }
   for (let attempt = 0; attempt < 30 && !window.document.querySelector("#doc-page"); attempt += 1) await delay();
@@ -154,6 +154,25 @@ test("阅读入口复用导航标题并提供前后篇、章节链接和移动�
     document.querySelector('[data-action="copy-heading-link"]').click();
     await delay();
     assert.equal(copied, "http://docs.test/?doc=guide%2Fintro.md#auth");
+  } finally { mounted.cleanup(); }
+});
+
+test("顶栏 LLM 工具菜单提供 llms 与 Skill 入口", async () => {
+  const mounted = await mount();
+  try {
+    const { document, window } = mounted;
+    const trigger = document.querySelector('[data-action="open-llm-tools"]');
+    assert.ok(trigger);
+    trigger.click();
+    const links = Array.from(document.querySelectorAll('.llm-tools-panel [role="menuitem"]'));
+    assert.equal(links.length, 4);
+    assert.equal(links[0].getAttribute("href"), "/llms.txt");
+    assert.equal(links[1].getAttribute("href"), "/llms-full.txt");
+    assert.equal(links[2].getAttribute("href"), "/skills/install.md");
+    assert.equal(links[3].getAttribute("href"), "/docskit-doc-writing.zip");
+    assert.equal(links[3].hasAttribute("download"), true);
+    document.body.dispatchEvent(new window.MouseEvent("click", { bubbles: true }));
+    assert.equal(document.querySelector(".llm-tools-panel").hidden, true);
   } finally { mounted.cleanup(); }
 });
 

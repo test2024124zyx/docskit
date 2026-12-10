@@ -428,7 +428,8 @@ function publicConfig(config, options = {}) {
       version: config.topbar?.version || "",
       links: Array.isArray(config.topbar?.links) ? config.topbar.links : [],
       search: config.topbar?.search !== false,
-      themeToggle: config.topbar?.themeToggle !== false
+      themeToggle: config.topbar?.themeToggle !== false,
+      llmTools: config.topbar?.llmTools !== false
     },
     markdown: {
       code: {

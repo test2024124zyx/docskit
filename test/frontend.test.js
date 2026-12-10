@@ -93,6 +93,8 @@ async function mountFrontend({ config, tree, documents, defaultPath, documentDat
   // 设置入口由独立模块提供；每个窗口重新加载，避免面板状态跨测试泄漏。
   delete require.cache[require.resolve("../client-reading")];
   window.DocsKitReading = require("../client-reading");
+  delete require.cache[require.resolve("../client-llm-tools")];
+  window.DocsKitLlmTools = require("../client-llm-tools");
   delete require.cache[require.resolve(SCRIPT_PATH)];
   require(SCRIPT_PATH);
   await waitFor(() => window.document.querySelector("#doc-content .doc-section"));
@@ -105,6 +107,7 @@ async function mountFrontend({ config, tree, documents, defaultPath, documentDat
     cleanup() {
       delete require.cache[require.resolve(SCRIPT_PATH)];
       delete require.cache[require.resolve("../client-reading")];
+      delete require.cache[require.resolve("../client-llm-tools")];
       dom.window.close();
       Object.entries(previous).forEach(([name, state]) => {
         if (state.exists) global[name] = state.value;
@@ -215,6 +218,14 @@ test("前端静态模式使用构建数据、静态文档 JSON 和离线搜索",
   try {
     assert.equal(mounted.document.querySelector("#doc-page").dataset.title, currentDocument.title);
     assert.equal(mounted.requests.length, 0);
+    const llmTrigger = mounted.document.querySelector('[data-action="open-llm-tools"]');
+    assert.ok(llmTrigger);
+    llmTrigger.click();
+    assert.deepEqual(
+      Array.from(mounted.document.querySelectorAll('.llm-tools-panel [role="menuitem"]'), (link) => link.getAttribute("href")),
+      ["/docs/llms.txt", "/docs/llms-full.txt", "/docs/skills/install.md", "/docs/docskit-doc-writing.zip"]
+    );
+    llmTrigger.click();
 
     mounted.document.querySelector('[data-doc-path="components/button.md"]').click();
     await waitFor(() => mounted.document.querySelector("#doc-page")?.dataset.title === otherDocument.title);

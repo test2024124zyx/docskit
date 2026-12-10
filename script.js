@@ -611,6 +611,16 @@
     };
   }
 
+  function llmToolOptions() {
+    const build = staticBuildData();
+    return {
+      llmsUrl: build?.llmsUrl || (build ? staticUrl("llms.txt") : "/llms.txt"),
+      llmsFullUrl: build?.llmsFullUrl || (build ? staticUrl("llms-full.txt") : "/llms-full.txt"),
+      skillInstallUrl: build ? staticUrl("skills/install.md") : "/skills/install.md",
+      skillArchiveUrl: build ? staticUrl("docskit-doc-writing.zip") : "/docskit-doc-writing.zip"
+    };
+  }
+
   function renderTopbar() {
     const topbar = state.config.topbar || {};
     const actions = $("#topbar-actions");
@@ -618,6 +628,7 @@
     const links = (Array.isArray(topbar.links) ? topbar.links : []).filter((link) => link && typeof link === "object");
     links.forEach((link) => appendTopbarLink(actions, link));
     window.DocsKitLibrary?.renderTopbar?.(actions);
+    if (topbar.llmTools !== false) window.DocsKitLlmTools?.renderTopbar?.(actions, llmToolOptions());
     window.DocsKitReading?.renderTopbar?.(actions, readingOptions());
     if (topbar.themeToggle !== false) {
       const theme = document.createElement("button");

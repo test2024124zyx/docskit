@@ -14,6 +14,7 @@ DocsKit 是一个由 Markdown 文件夹驱动的轻量文档站点。它会递�
 - 支持带文件名的多语言代码组、语言偏好记忆，以及 Markdown 复制与下载。
 - 文档顶部支持打印或导出 PDF，以及把当前文档导出为可离线阅读的独立 HTML。
 - 支持设置面板（字号、代码自动换行、主题、版本号与 GitHub 更新检查）、收藏与最近浏览、个人批注（划词高亮与本机笔记）、图片/图表沉浸式预览（缩放、旋转、拖动、切换与下载）、视频原生全屏、代码块全屏与折叠、文档内查找。
+- 顶栏 LLM 工具菜单聚合 `llms.txt`、`llms-full.txt` 和写作 Skill 安装/下载入口。
 - 支持本地 OpenAPI 3.0/3.1 合同校验、API 参考、代码示例、自定义请求头和在线请求调试，详见 [OpenAPI 指南](docs/guides/openapi.md)。
 - 首页和文档页支持服务端初始渲染，站点 SEO 可被搜索引擎直接读取。
 - 文档索引按需构建并缓存在内存中，文件变化后下一次请求自动失效重建。
@@ -148,6 +149,7 @@ npm run build -- --docs ./my-docs --out ./dist --base /docs/ --site-url https://
     "version": "v1.0.0",
     "search": true,
     "themeToggle": true,
+    "llmTools": true,
     "links": [
       { "label": "开始使用", "path": "getting-started/installation.md", "icon": "rocket" },
       { "label": "项目仓库", "href": "https://github.com/test2024124zyx/docskit", "external": true, "icon": "github" }

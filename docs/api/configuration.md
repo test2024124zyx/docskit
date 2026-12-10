@@ -69,6 +69,7 @@ icon: settings
     "version": "v1.3.0",
     "search": true,
     "themeToggle": true,
+    "llmTools": true,
     "links": [
       { "label": "开始使用", "path": "getting-started/installation.md", "icon": "rocket" },
       { "label": "GitHub", "href": "https://github.com/example/repo", "icon": "github", "external": true }
@@ -164,6 +165,7 @@ icon: settings
 | `topbar.version` | string | `""` | 版本号，显示在设置面板，并可从 GitHub 标签检查更新 |
 | `topbar.search` | boolean | `true` | 是否显示搜索按钮 |
 | `topbar.themeToggle` | boolean | `true` | 是否显示主题切换按钮 |
+| `topbar.llmTools` | boolean | `true` | 是否显示 LLM 工具菜单（llms 索引、全文和写作 Skill） |
 | `topbar.links` | array | `[]` | 顶部导航链接列表 |
 
 导航链接项支持以下字段：
@@ -186,6 +188,7 @@ icon: settings
     "version": "v1.3.0",
     "search": true,
     "themeToggle": true,
+    "llmTools": true,
     "links": [
       { "label": "开始使用", "path": "getting-started/installation.md", "icon": "rocket" },
       { "label": "GitHub", "href": "https://github.com/example/repo", "icon": "github", "external": true }
