@@ -807,3 +807,24 @@ test("任务列表隐藏列表标记并让复选框对齐第一行", () => {
     assert.notEqual(style("box").marginTop, "0px");
   } finally { dom.window.close(); }
 });
+
+test("返回已访问文档复用缓存，不再重复请求文档接口", async () => {
+  const mounted = await mount();
+  try {
+    const { document, requests } = mounted;
+    const documentRequests = () => requests.filter((url) => url.startsWith("/api/document")).length;
+    const before = documentRequests();
+    document.querySelector('[data-doc-path="guide/api.md"]').click();
+    await delay();
+    assert.equal(documentRequests(), before + 1);
+    // 返回首屏文档：首屏加载时已写入缓存，应直接渲染而不发请求。
+    document.querySelector('#sidebar [data-doc-path="guide/intro.md"]').click();
+    await delay();
+    assert.equal(documentRequests(), before + 1);
+    assert.equal(document.querySelector("#doc-content h2").textContent, "认证");
+    // 再次进入接口文档同样复用缓存。
+    document.querySelector('[data-doc-path="guide/api.md"]').click();
+    await delay();
+    assert.equal(documentRequests(), before + 1);
+  } finally { mounted.cleanup(); }
+});

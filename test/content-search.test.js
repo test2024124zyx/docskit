@@ -57,6 +57,23 @@ test("静态浏览器和 Node 使用相同搜索核心，并兼容历史无章�
   assert.equal(searchDocuments(items, "token")[0].hash, "");
 });
 
+test("重复查询复用文档分析结果，字段或章节变化后必须重新分析", () => {
+  const item = document('## 章节\n正文 needle', "cache.md", "缓存文档");
+  const items = [item];
+  const first = searchDocuments(items, "needle");
+  assert.deepEqual(searchDocuments(items, "needle"), first);
+  // 标题变化必须立即反映到结果字段和标题加权得分。
+  item.title = "needle 标题";
+  const updated = searchDocuments(items, "needle");
+  assert.equal(updated[0].title, "needle 标题");
+  assert.ok(updated[0].score > first[0].score);
+  // 章节数组被替换后，锚点和摘要必须来自新章节。
+  item.sections = [{ id: "新锚点", title: "", text: "全新内容 needle", code: "" }];
+  const replaced = searchDocuments(items, "needle");
+  assert.equal(replaced[0].hash, "#新锚点");
+  assert.match(replaced[0].snippet, /全新内容/);
+});
+
 test("表格字段、嵌套列表及公式内容参与所属章节检索", () => {
   const body = '# 接口指南\n\n## 字段表\n\n| 字段 | 约束 |\n| --- | --- |\n| `user_id` | 必填 |\n| 状态 | active |\n\n## 步骤\n\n- 请求准备\n  - 设置 `X-Request-ID`\n\n## 公式\n\n$$\nquota_remaining = quota_total - consumed\n$$';
   const item = document(body);

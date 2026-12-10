@@ -289,7 +289,7 @@ test("Markdown 渲染、搜索和公开文档结果覆盖用户可见内容", ()
     '![图片](images/a.png "图片标题") [站内](../other.md#章节) [外部](https://example.com) [资源](../assets/a.png) [越界](../../secret.md) `:icon[file]` **粗体** __强调__ ~~删除~~ *斜体* :icon[rocket] <安全文本>',
     "guide/intro.md"
   );
-  assert.match(inline, /<img src="\/api\/asset\?path=guide%2Fimages%2Fa.png" alt="图片" title="图片标题" loading="lazy" \/>/);
+  assert.match(inline, /<img src="\/api\/asset\?path=guide%2Fimages%2Fa.png" alt="图片" title="图片标题" loading="lazy" decoding="async" \/>/);
   assert.match(inline, /<a href="\/\?doc=other\.md#章节" data-doc-path="other\.md">站内<\/a>/);
   assert.match(inline, /<a href="https:\/\/example\.com" target="_blank" rel="noreferrer">外部<\/a>/);
   assert.match(inline, /<a href="\/api\/asset\?path=assets%2Fa\.png">资源<\/a>/);

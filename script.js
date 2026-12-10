@@ -28,6 +28,26 @@
   const THEME_STORAGE_KEY = "docs-theme";
   let explicitTheme = "";
   let systemThemeQuery = null;
+  // 站内切换文档时复用已渲染数据，返回上一页无需重新请求。
+  // 站点约定修改文档后刷新页面，刷新即清空缓存，不会展示陈旧内容。
+  const DOCUMENT_CACHE_LIMIT = 30;
+  const documentCache = new Map();
+
+  function readCachedDocument(pathValue) {
+    const cached = documentCache.get(pathValue);
+    if (!cached) return null;
+    // 命中后移到队尾，按最近使用顺序淘汰。
+    documentCache.delete(pathValue);
+    documentCache.set(pathValue, cached);
+    return cached;
+  }
+
+  function rememberDocument(documentData) {
+    if (!documentData || !documentData.path) return;
+    documentCache.delete(documentData.path);
+    documentCache.set(documentData.path, documentData);
+    while (documentCache.size > DOCUMENT_CACHE_LIMIT) documentCache.delete(documentCache.keys().next().value);
+  }
 
   const $ = (selector) => document.querySelector(selector);
   const sidebar = $("#sidebar");
@@ -862,6 +882,9 @@ pre code { padding: 0; color: inherit; font: inherit; background: transparent; }
     navigation.renderReadingTools(documentData);
     window.DocsKitAnnotation?.renderActions?.($("#page-actions"), documentData.path);
     window.DocsKitLibrary?.recordVisit?.({ path: documentData.path, title: documentData.title });
+    // 仅播报切换结果，避免 aria-live 容器把整篇正文重复读给屏幕阅读器。
+    const docStatus = $("#doc-status");
+    if (docStatus) docStatus.textContent = `已加载《${documentData.title}》`;
     renderToc(documentData.headings);
     setActiveNav(documentData.path);
     observeHeadings();
@@ -940,14 +963,26 @@ pre code { padding: 0; color: inherit; font: inherit; background: transparent; }
     }
     window.DocsKitApi?.unmount();
     $("#doc-content").setAttribute("aria-busy", "true");
-    $("#doc-content").innerHTML = '<div class="loading-state"><span class="loading-spinner"></span>正在加载文档...</div>';
     clearPageActions();
+    // 已访问过的文档直接渲染缓存，避免返回时出现加载闪烁与重复请求。
+    const cachedDocument = readCachedDocument(pathValue);
+    if (cachedDocument) {
+      state.currentPath = cachedDocument.path;
+      if (pushState) window.history.pushState({}, "", docUrl(cachedDocument.path, hashValue));
+      renderDocument(cachedDocument, scrollPosition);
+      if (window.innerWidth <= 680) toggleSidebar(false, false);
+      if (pushState) $("#doc-content").focus({ preventScroll: true });
+      state.documentAbortController = null;
+      return;
+    }
+    $("#doc-content").innerHTML = '<div class="loading-state"><span class="loading-spinner"></span>正在加载文档...</div>';
     try {
       const endpoint = staticBuildData()
         ? staticDocumentDataUrl(pathValue)
         : `/api/document?path=${encodeURIComponent(pathValue)}`;
       const documentData = await requestJson(endpoint, controller ? { signal: controller.signal } : {});
       if (requestId !== state.documentRequestId) return;
+      rememberDocument(documentData);
       state.currentPath = documentData.path;
       if (pushState) window.history.pushState({}, "", docUrl(documentData.path, hashValue));
       renderDocument(documentData, scrollPosition);

@@ -465,7 +465,7 @@ function renderLinkAt(source, index, context, image = false, scanState) {
     if (target.assetKind === "video" || target.assetKind === "audio") {
       return { html: renderMedia(label, target, destination.title, target.assetKind), nextIndex: destination.nextIndex };
     }
-    return { html: `<img src="${escapeHtml(target.href)}" alt="${escapeHtml(stripMarkdown(label))}"${title} loading="lazy" />`, nextIndex: destination.nextIndex };
+    return { html: `<img src="${escapeHtml(target.href)}" alt="${escapeHtml(stripMarkdown(label))}"${title} loading="lazy" decoding="async" />`, nextIndex: destination.nextIndex };
   }
   const external = target.external ? ' target="_blank" rel="noreferrer"' : "";
   const docPath = target.docPath ? ` data-doc-path="${escapeHtml(target.docPath)}"` : "";

@@ -136,3 +136,27 @@ test("旧版媒体查询监听及关闭主题按钮配置仍可同步系统主�
     assert.deepEqual(mounted.writes, []);
   } finally { mounted.cleanup(); }
 });
+
+async function runThemeInit({ stored = null, dark = false, readFailure = false, missingMedia = false } = {}) {
+  const dom = new JSDOM('<!doctype html><html><body><main>正文</main></body></html>', { url: "https://docs.test/", runScripts: "outside-only" });
+  const { window } = dom;
+  if (!missingMedia) window.matchMedia = (query) => { assert.equal(query, SYSTEM_THEME_QUERY); return { matches: dark, media: query }; };
+  Object.defineProperty(window, "localStorage", { configurable: true, value: {
+    getItem(key) { assert.equal(key, THEME_KEY); if (readFailure) throw new Error("禁止读取存储"); return stored; }
+  } });
+  vm.runInContext(fs.readFileSync(path.join(ROOT, "theme-init.js"), "utf8"), dom.getInternalVMContext());
+  return window;
+}
+
+test("首屏脚本在页面渲染前应用已保存主题，避免深色用户看到浅色闪烁", async () => {
+  assert.equal((await runThemeInit({ stored: "dark", dark: false })).document.body.dataset.theme, "dark");
+  assert.equal((await runThemeInit({ stored: "light", dark: true })).document.body.dataset.theme, "light");
+  (await runThemeInit({ stored: "dark" })).close();
+});
+
+test("首屏脚本在无存储或存储不可用时跟随系统主题，缺少媒体查询时安全回退浅色", async () => {
+  assert.equal((await runThemeInit({ stored: null, dark: true })).document.body.dataset.theme, "dark");
+  assert.equal((await runThemeInit({ stored: "unexpected", dark: true })).document.body.dataset.theme, "dark");
+  assert.equal((await runThemeInit({ stored: null, dark: true, readFailure: true })).document.body.dataset.theme, "dark");
+  assert.equal((await runThemeInit({ stored: null, dark: false, missingMedia: true })).document.body.dataset.theme, "light");
+});

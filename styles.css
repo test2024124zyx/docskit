@@ -175,6 +175,8 @@ svg:where(:not(.api-reference *)) { display: block; fill: none; stroke: currentC
 .breadcrumb span, .breadcrumb strong { min-width: 0; overflow-wrap: anywhere; }
 .breadcrumb strong { color: var(--text-soft); font-weight: 500; }
 .doc-article { min-width: 0; }
+/* 切换文档时保留最小高度，避免正文从满屏塌陷到加载态造成滚动位置和目录跳动。 */
+.doc-article[aria-busy="true"] { min-height: 60vh; }
 .doc-section { scroll-margin-top: 100px; padding: 0 0 70px; }
 .doc-section + .doc-section { padding-top: 8px; }
 .section-kicker { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; margin-bottom: 18px; color: var(--accent); font-size: 11px; font-weight: 500; overflow-wrap: anywhere; }
@@ -335,6 +337,8 @@ body[data-theme="dark"] .swatch--ink { color: #fff; }
   .topbar { padding: 0 14px; }
   .topbar__left, .topbar__right { gap: 8px; }
   .mobile-menu-button { display: grid; }
+  /* 移动端导航抽屉中的条目需要满足 44px 触控目标。 */
+  .side-nav__link, .side-nav__heading { min-height: 44px; }
   .brand-divider, .brand-context { display: none; }
   .icon-button { width: 44px; height: 44px; }
   .search-trigger { min-width: 44px; width: 44px; height: 44px; padding: 0; justify-content: center; border: 0; background: transparent; }

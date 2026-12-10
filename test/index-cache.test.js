@@ -5,7 +5,7 @@ const fs = require("node:fs/promises");
 const os = require("node:os");
 const path = require("node:path");
 const test = require("node:test");
-const { scanDocuments } = require("../server-index");
+const { scanDocuments, createDocumentIndexStore } = require("../server-index");
 
 function apiSpec(title) {
   return {
@@ -99,4 +99,49 @@ test("隐藏文档缓存避免重复读取，且缓存不会绕过字节预算",
   assert.equal(second.documents.length, 1);
   assert.equal(second.documents[0], first.documents[0]);
   await assert.rejects(() => scanDocuments(root, { cache, maxBytes: 10 }), /字节预算/);
+});
+
+test("目录监听覆盖全部目录时降低兜底签名扫描频率，监听不可用时保持高频", async () => {
+  function createStore(options) {
+    return createDocumentIndexStore({
+      scan: async (root) => ({ documents: [], directories: new Set([root]), directoryMetadata: new Map(), filesystemSignature: "v1" }),
+      ...options
+    });
+  }
+  // 监听正常：超过基础间隔但未到放宽间隔不触发全量签名扫描，达到放宽间隔后再兜底校验。
+  let tick = 0;
+  let checks = 0;
+  const watched = createStore({
+    now: () => tick,
+    pollIntervalMs: 100,
+    relaxedPollIntervalMs: 10000,
+    watch: () => ({ on() {}, close() {} }),
+    signature: async () => { checks += 1; return "v1"; }
+  });
+  await watched.getDocumentIndex("/docs");
+  const baseline = checks;
+  tick = 500;
+  await watched.getDocumentIndex("/docs");
+  assert.equal(checks, baseline);
+  tick = 10000;
+  await watched.getDocumentIndex("/docs");
+  assert.equal(checks, baseline + 1);
+  watched.closeDocumentIndexWatchers();
+
+  // 监听不可用：回归基础间隔，文件系统事件缺失时更新延迟不超过基础轮询。
+  let fallbackTick = 0;
+  let fallbackChecks = 0;
+  const fallback = createStore({
+    now: () => fallbackTick,
+    pollIntervalMs: 100,
+    relaxedPollIntervalMs: 10000,
+    watch: () => { throw new Error("不支持监听"); },
+    signature: async () => { fallbackChecks += 1; return "v1"; }
+  });
+  await fallback.getDocumentIndex("/docs");
+  const fallbackBaseline = fallbackChecks;
+  fallbackTick = 200;
+  await fallback.getDocumentIndex("/docs");
+  assert.equal(fallbackChecks, fallbackBaseline + 1);
+  fallback.closeDocumentIndexWatchers();
 });

@@ -35,7 +35,7 @@ const { exportMarkdown, renderLlms } = require("./server-exports");
 const PROJECT_TEMPLATE_PATH = path.join(ROOT_DIR, "index.html");
 const BUILD_MARKER_NAME = ".docskit-build.json";
 const BUILD_MARKER = { generator: "docskit", format: 1 };
-const CLIENT_FILES = ["script.js", "styles.css", "search-core.js", "code-block-core.js", "client-search.js", "client-navigation.js", "document-view.js", "client-reading.js", "client-library.js", "client-llm-tools.js", "client-viewer.js", "client-annotation.js", "client-find.js", "client-api.js", "client-api-renderer.js", "client-api-snippets.js", "client-api-headers.js", "client-api-view.js", "client-api-operations.js"];
+const CLIENT_FILES = ["script.js", "theme-init.js", "styles.css", "search-core.js", "code-block-core.js", "client-search.js", "client-navigation.js", "document-view.js", "client-reading.js", "client-library.js", "client-llm-tools.js", "client-viewer.js", "client-annotation.js", "client-find.js", "client-api.js", "client-api-renderer.js", "client-api-snippets.js", "client-api-headers.js", "client-api-view.js", "client-api-operations.js"];
 const REVALIDATED_RESOURCES = [...CLIENT_FILES, ...assets.SWAGGER_UI_FILES.filter((file) => /\.(js|css)$/.test(file)).map((file) => `vendor/${file}`), "vendor/api-renderer.js", "vendor/mermaid.min.js", "vendor/highlight.min.js", "vendor/katex/katex.min.css"];
 const STATIC_HEADERS = [
   "/*",
@@ -192,7 +192,7 @@ function rewriteTemplate(template, base) {
   return template
     .replace(/href="styles\.css"/i, `href="${publicPath(base, "styles.css")}"`)
     .replace(/href="\/vendor\/katex\/katex\.min\.css"/i, `href="${publicPath(base, "vendor/katex/katex.min.css")}"`)
-    .replace(/src="((?:script|search-core|client-search|client-navigation|document-view|client-api(?:-renderer|-snippets|-view)?)\.js)"/gi, (_, name) => `src="${publicPath(base, name)}"`)
+    .replace(/src="((?:script|theme-init|search-core|client-search|client-navigation|document-view|client-api(?:-renderer|-snippets|-view)?)\.js)"/gi, (_, name) => `src="${publicPath(base, name)}"`)
     .replace(/(<a\s+class="brand"\s+href=")[^"]*"/i, `$1${publicPath(base, "")}"`);
 }
 
@@ -281,6 +281,10 @@ function searchIndexDocument(document, config, base) {
     ...documentSummary(document, config, base),
     plainBody: document.plainBody,
     searchText: document.searchText,
+    // 携带索引阶段已经算好的词频，浏览器首次搜索无需重新分词整篇正文。
+    // 词项统计体积约为正文的三成，远小于重复的分词耗时。
+    termCounts: document.termCounts,
+    termLength: document.termLength,
     sections: document.sections
   };
 }

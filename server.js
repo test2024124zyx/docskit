@@ -44,6 +44,7 @@ const {
   MAX_MEDIA_BYTES,
   MAX_DOWNLOAD_BYTES,
   INDEX_POLL_INTERVAL_MS,
+  RELAXED_INDEX_POLL_INTERVAL_MS,
   MAX_DIRECTORY_DEPTH,
   MAX_DOCUMENT_COUNT,
   MAX_NAVIGATION_CHILDREN,
@@ -94,6 +95,7 @@ const bootstrapCache = new Map();
 // 搜索结果按文档数组弱引用缓存，索引更新后旧数组可被垃圾回收。
 const searchCache = new WeakMap();
 const { getDocumentIndex, markDocumentIndexDirty, syncDirectoryWatchers, closeDocumentIndexWatchers } = createDocumentIndexStore({
+  relaxedPollIntervalMs: RELAXED_INDEX_POLL_INTERVAL_MS,
   onInvalidate() { renderCache.clear(); bootstrapCache.clear(); }
 });
 
@@ -398,7 +400,13 @@ function cachedSearchResults(documents, query, config) {
     searchCache.set(documents, entries);
   }
   const key = `${normalized}\0${JSON.stringify(config.sidebar)}\0${JSON.stringify(config.search?.synonyms || {})}`;
-  if (entries.has(key)) return entries.get(key);
+  if (entries.has(key)) {
+    // 命中后移到队尾，实现真正的 LRU，避免热点查询被后续查询挤出。
+    const cached = entries.get(key);
+    entries.delete(key);
+    entries.set(key, cached);
+    return cached;
+  }
   const results = makeSearchResults(documents, normalized, config);
   entries.set(key, results);
   if (entries.size > SEARCH_CACHE_SIZE) entries.delete(entries.keys().next().value);
@@ -820,6 +828,7 @@ module.exports = {
   MAX_MEDIA_BYTES,
   MAX_DOWNLOAD_BYTES,
   INDEX_POLL_INTERVAL_MS,
+  RELAXED_INDEX_POLL_INTERVAL_MS,
   MAX_DIRECTORY_DEPTH,
   MAX_DOCUMENT_COUNT,
   MAX_NAVIGATION_CHILDREN,

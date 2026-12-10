@@ -91,6 +91,7 @@ test("静态构建生成独立页面、离线数据、资源和安全头", async
       "index.html",
       "README.html",
       "guide/intro.html",
+      "theme-init.js",
       "bootstrap.json",
       "data/documents/README.md.json",
       "data/documents/guide/intro.md.json",
@@ -121,6 +122,7 @@ test("静态构建生成独立页面、离线数据、资源和安全头", async
     assert.match(indexHtml, /href="\/docs\/styles\.css"/);
     assert.match(indexHtml, /href="\/docs\/vendor\/katex\/katex\.min\.css"/);
     assert.match(indexHtml, /src="\/docs\/script\.js"/);
+    assert.match(indexHtml, /src="\/docs\/theme-init\.js"/);
     const staticDataPosition = indexHtml.indexOf('<script id="docskit-static-data"');
     const runtimeScriptPosition = indexHtml.indexOf('<script src="/docs/script.js"');
     assert.ok(staticDataPosition >= 0 && staticDataPosition < runtimeScriptPosition, "静态数据必须先于运行时脚本注入");
@@ -133,6 +135,10 @@ test("静态构建生成独立页面、离线数据、资源和安全头", async
     assert.match(skillArchive.toString("latin1"), /docskit-doc-writing\/SKILL\.md/);
     assert.doesNotMatch(indexHtml, /<\/script><script>alert/);
     assert.equal(bootstrap.config.site.title, "静态<测试>站点");
+    // 静态搜索索引必须携带索引阶段算好的词频，浏览器首次搜索无需重新分词全文。
+    const readmeIndex = searchIndex.documents.find((document) => document.path === "README.md");
+    assert.ok(readmeIndex && readmeIndex.termCounts && Object.keys(readmeIndex.termCounts).length > 0);
+    assert.equal(readmeIndex.termLength, Object.values(readmeIndex.termCounts).reduce((sum, count) => sum + count, 0));
     // 静态产物没有服务端，代理必须在构建数据中关闭。
     assert.equal(bootstrap.config.api.proxy.enabled, false);
     assert.match(guideHtml, /href="\/docs\/styles\.css"/);

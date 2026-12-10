@@ -329,6 +329,8 @@ function createDocumentIndexStore(options = {}) {
   const now = options.now || Date.now;
   const watch = options.watch || ((...args) => fs.watch(...args));
   const pollIntervalMs = options.pollIntervalMs ?? INDEX_POLL_INTERVAL_MS;
+  // 目录监听正常时降低兜底签名扫描频率；未显式配置时保持原有轮询语义。
+  const relaxedPollIntervalMs = options.relaxedPollIntervalMs ?? pollIntervalMs;
   const retryDelayMs = options.retryDelayMs ?? INDEX_RETRY_DELAY_MS;
   const invalidate = () => options.onInvalidate?.();
   function markDocumentIndexDirty(state) {
@@ -395,7 +397,10 @@ function createDocumentIndexStore(options = {}) {
       if (!state.published) throw state.error;
       return result(state);
     }
-    if (!state.dirty && now() - state.lastSignatureCheckAt < pollIntervalMs) return result(state);
+    // 监听器完整覆盖目录时依靠事件即时失效，签名扫描仅作低频兜底；
+    // 监听缺失时（数量超限或平台不支持）恢复基础频率，避免更新延迟。
+    const signatureInterval = state.watchUnavailable ? pollIntervalMs : relaxedPollIntervalMs;
+    if (!state.dirty && now() - state.lastSignatureCheckAt < signatureInterval) return result(state);
     const revision = state.revision;
     state.promise = (async () => {
       try {

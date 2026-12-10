@@ -19,8 +19,22 @@
   const MAX_EXPANDED_TERMS = 40;
   const BM25_K1 = 1.2;
   const BM25_B = 0.75;
+  // 结果排序复用同一排序器；每次 localeCompare 都会重新创建 ICU 排序器。
+  const resultCollator = typeof Intl !== "undefined" && typeof Intl.Collator === "function" ? new Intl.Collator("zh-CN") : null;
+  function compareResults(left, right) {
+    const byPartial = Number(left.partial) - Number(right.partial);
+    if (byPartial) return byPartial;
+    // 与链式 || 保持一致：得分相同或不可比较时继续按标题、路径排序。
+    const byScore = right.score - left.score;
+    if (byScore) return byScore;
+    if (resultCollator) return resultCollator.compare(left.title, right.title) || resultCollator.compare(left.path, right.path);
+    return left.title.localeCompare(right.title, "zh-CN") || left.path.localeCompare(right.path);
+  }
   const termStatsCache = new WeakMap();
   const documentStatsCache = new WeakMap();
+  // 文档归一化视图缓存：标题、路径、说明和章节文本只在首次查询时归一化。
+  // 利用 WeakMap 跟随文档对象生命周期，索引更新后旧视图自动回收。
+  const documentViewCache = new WeakMap();
   let wordSegmenter;
   let wordSegmenterReady = false;
 
@@ -90,6 +104,57 @@
     return stats;
   }
 
+  // 归一化后的查询视图。缓存命中时直接复用；文档字段被替换（例如索引重建前
+  // 的测试或热更新场景）必须重新归一化，避免返回旧标题或旧章节。
+  function documentView(document) {
+    const sectionsSource = document.sections?.length ? document.sections : null;
+    const cached = documentViewCache.get(document);
+    if (cached
+      && cached.titleValue === document.title
+      && cached.pathValue === document.path
+      && cached.descriptionValue === document.description
+      && cached.searchText === document.searchText
+      && cached.plainBody === document.plainBody
+      && cached.sectionsSource === sectionsSource) return cached;
+    const title = normalizeSearchText(document.title);
+    const path = normalizeSearchText(document.path);
+    const description = normalizeSearchText(document.description);
+    const view = {
+      title,
+      path,
+      description,
+      fullText: `${title}\n${path}\n${description}\n${document.searchText || ""}`,
+      // sections 按需分析：未命中查询词的文档无需归一化整篇正文。
+      sections: undefined,
+      titleValue: document.title,
+      pathValue: document.path,
+      descriptionValue: document.description,
+      searchText: document.searchText,
+      plainBody: document.plainBody,
+      sectionsSource
+    };
+    documentViewCache.set(document, view);
+    return view;
+  }
+
+  // 章节归一化结果按文档缓存；首次命中时才计算，之后所有查询共用。
+  function analyzeSections(view, document, description) {
+    if (view.sections !== undefined) return view.sections;
+    if (!view.sectionsSource) {
+      // 兼容没有章节索引的历史文档：整篇正文作为唯一章节。
+      const section = { id: "", title: "", text: document.plainBody || description, code: "" };
+      view.sections = [{ section, heading: "", text: normalizeSearchText(document.plainBody || document.description), code: "" }];
+      return view.sections;
+    }
+    view.sections = view.sectionsSource.map((section) => ({
+      section,
+      heading: normalizeSearchText(section.title),
+      text: normalizeSearchText(section.text),
+      code: normalizeSearchText(section.code)
+    }));
+    return view.sections;
+  }
+
   // 文档频率和平均长度用于 BM25；按文档数组缓存，索引更新后自动失效。
   function documentStats(documents) {
     if (documentStatsCache.has(documents)) return documentStatsCache.get(documents);
@@ -101,7 +166,8 @@
       const stats = ensureTermStats(document);
       totalDocs += 1;
       totalLength += stats.length;
-      for (const term of Object.keys(stats.counts)) df.set(term, (df.get(term) || 0) + 1);
+      // 直接遍历键，避免为每篇文档分配 Object.keys 数组。
+      for (const term in stats.counts) df.set(term, (df.get(term) || 0) + 1);
     }
     const stats = { df, totalDocs, avgLength: totalDocs ? totalLength / totalDocs : 0 };
     documentStatsCache.set(documents, stats);
@@ -182,13 +248,10 @@
     const results = [];
     for (const document of documents || []) {
       if (document.hidden) continue;
-      const path = normalizeSearchText(document.path);
-      if (dir && path !== dir && !path.startsWith(`${dir}/`)) continue;
-      const title = normalizeSearchText(document.title);
-      const description = normalizeSearchText(document.description);
+      const view = documentView(document);
+      if (dir && view.path !== dir && !view.path.startsWith(`${dir}/`)) continue;
       const stats = ensureTermStats(document);
-      const fullText = `${title}\n${path}\n${description}\n${document.searchText || ""}`;
-      const hitEntries = entries.filter((entry) => (stats.counts[entry.term] || 0) > 0 || fullText.includes(entry.term));
+      const hitEntries = entries.filter((entry) => (stats.counts[entry.term] || 0) > 0 || view.fullText.includes(entry.term));
       if (!hitEntries.length) continue;
       const hitTerms = new Set(hitEntries.map((entry) => entry.term));
       // 覆盖判断按同义词分组进行，避免候选词去重后丢失其他原始查询词。
@@ -200,29 +263,28 @@
       // 多词查询至少命中一半原始词，避免单个常见词造成大量噪声。
       if (terms.length > 1 && matchedOriginals.length / terms.length < 0.5) continue;
       const partial = matchedOriginals.length < terms.length;
-      const phraseHit = fullText.includes(normalized);
+      const phraseHit = view.fullText.includes(normalized);
       let baseScore = bm25Score(hitEntries, stats, globalStats);
       baseScore += phraseHit ? PHRASE_BONUS : 0;
-      baseScore += (title.includes(normalized) ? TITLE_WEIGHT : 0) + (path.includes(normalized) ? PATH_WEIGHT : 0);
+      baseScore += (view.title.includes(normalized) ? TITLE_WEIGHT : 0) + (view.path.includes(normalized) ? PATH_WEIGHT : 0);
       for (const term of matchedOriginals) {
-        baseScore += (title.includes(term) ? 20 : 0) + (path.includes(term) ? 10 : 0);
+        baseScore += (view.title.includes(term) ? 20 : 0) + (view.path.includes(term) ? 10 : 0);
       }
-      const sections = document.sections?.length ? document.sections : [{ id: "", title: "", text: document.plainBody || description, code: "" }];
+      const sections = analyzeSections(view, document, view.description);
       let best = null;
-      for (const section of sections) {
-        const heading = normalizeSearchText(section.title);
-        const text = normalizeSearchText(section.text);
-        const code = normalizeSearchText(section.code);
-        const sectionScore = hitEntries.reduce((score, entry) => score + (heading.includes(entry.term) ? SECTION_WEIGHT : 0) + (text.includes(entry.term) ? PROSE_WEIGHT : 0) + (code.includes(entry.term) ? CODE_WEIGHT : 0), 0);
-        if (!best || sectionScore > best.score) best = { section, score: sectionScore };
+      for (const entry of sections) {
+        const sectionScore = hitEntries.reduce((score, item) => score + (entry.heading.includes(item.term) ? SECTION_WEIGHT : 0) + (entry.text.includes(item.term) ? PROSE_WEIGHT : 0) + (entry.code.includes(item.term) ? CODE_WEIGHT : 0), 0);
+        if (!best || sectionScore > best.score) best = { section: entry.section, score: sectionScore };
       }
       const section = best.section;
-      const content = [section.text, section.code].filter(Boolean).join("\n") || document.plainBody || description;
+      const content = [section.text, section.code].filter(Boolean).join("\n") || document.plainBody || view.description;
       results.push({
         path: document.path,
         title: document.title,
         description: document.description,
-        snippet: snippet(content, Array.from(hitTerms)),
+        // 摘要只为最终分页结果生成，避免为大量未展示的命中文档扫描全文。
+        content,
+        hitTerms: Array.from(hitTerms),
         score: baseScore + best.score - (partial ? PARTIAL_PENALTY : 0),
         hash: best.score > 0 && section.id ? `#${section.id}` : "",
         sectionTitle: best.score > 0 ? section.title || "" : "",
@@ -233,8 +295,21 @@
       });
     }
     return results
-      .sort((left, right) => Number(left.partial) - Number(right.partial) || right.score - left.score || left.title.localeCompare(right.title, "zh-CN") || left.path.localeCompare(right.path))
-      .slice(offset, offset + limit);
+      .sort(compareResults)
+      .slice(offset, offset + limit)
+      .map((result) => ({
+        path: result.path,
+        title: result.title,
+        description: result.description,
+        snippet: snippet(result.content, result.hitTerms),
+        score: result.score,
+        hash: result.hash,
+        sectionTitle: result.sectionTitle,
+        partial: result.partial,
+        icon: result.icon,
+        iconColor: result.iconColor,
+        iconColors: result.iconColors
+      }));
   }
 
   return { searchDocuments, snippet, normalizeSearchText, tokenizeQuery, tokenizeText, countTerms, MAX_QUERY_LENGTH };

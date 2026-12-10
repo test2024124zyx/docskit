@@ -18,6 +18,8 @@ const MAX_MEDIA_BYTES = 512 * 1024 * 1024;
 const MAX_DOWNLOAD_BYTES = 512 * 1024 * 1024;
 // watcher 用于即时失效，低频签名检查用于兜底漏掉的文件系统事件。
 const INDEX_POLL_INTERVAL_MS = 2000;
+// 目录监听覆盖全部目录时，兜底签名扫描可以显著放慢；监听不可用时仍使用基础间隔。
+const RELAXED_INDEX_POLL_INTERVAL_MS = 15000;
 // 限制导航树的层级和规模，避免扫描、渲染和并发响应消耗不可控。
 // 根目录为第 0 层，最多再向下 16 层目录。
 const MAX_DIRECTORY_DEPTH = 16;
@@ -36,7 +38,7 @@ const SKILL_INSTALL_PATH = "skills/install.md";
 const SKILL_ARCHIVE_PATH = "docskit-doc-writing.zip";
 const PUBLIC_ROOT_FILES = Object.freeze([SKILL_INSTALL_PATH, SKILL_ARCHIVE_PATH]);
 const STATIC_RESOURCE_PATHS = new Set([
-  "/", "/index.html", "/script.js", "/styles.css", "/robots.txt", "/sitemap.xml",
+  "/", "/index.html", "/script.js", "/theme-init.js", "/styles.css", "/robots.txt", "/sitemap.xml",
   "/search-core.js", "/code-block-core.js", "/client-search.js", "/client-navigation.js", "/client-api.js",
   "/client-api-renderer.js", "/client-api-snippets.js", "/client-api-headers.js", "/client-api-view.js", "/client-api-operations.js", "/document-view.js",
   "/client-reading.js", "/client-library.js", "/client-llm-tools.js", "/client-viewer.js", "/client-annotation.js", "/client-find.js",
@@ -530,6 +532,7 @@ module.exports = {
   MAX_MEDIA_BYTES,
   MAX_DOWNLOAD_BYTES,
   INDEX_POLL_INTERVAL_MS,
+  RELAXED_INDEX_POLL_INTERVAL_MS,
   MAX_DIRECTORY_DEPTH,
   MAX_DOCUMENT_COUNT,
   MAX_NAVIGATION_CHILDREN,

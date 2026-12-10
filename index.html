@@ -23,6 +23,7 @@
     <link rel="stylesheet" href="/vendor/katex/katex.min.css" />
   </head>
   <body>
+    <script src="theme-init.js"></script>
     <a class="skip-link" href="#doc-content">跳到正文</a>
     <div class="app-shell">
       <header class="topbar" id="topbar">
@@ -54,12 +55,13 @@
         <main class="main-content" id="top">
           <div class="content-wrap">
             <p class="site-status" id="site-status" role="status" hidden></p>
+            <span class="sr-only" id="doc-status" role="status" aria-live="polite"></span>
             <div class="page-toolbar">
               <nav class="breadcrumb" id="breadcrumb" aria-label="当前位置"></nav>
               <div class="page-actions" id="page-actions" hidden></div>
             </div>
             <details class="mobile-toc" hidden><summary>本页目录</summary><nav id="mobile-toc-list" aria-label="本页章节"></nav></details>
-            <article class="doc-article" id="doc-content" tabindex="-1" aria-live="polite">
+            <article class="doc-article" id="doc-content" tabindex="-1">
               <div class="loading-state"><span class="loading-spinner"></span>正在加载文档...</div>
             </article>
             <footer class="doc-footer" id="doc-footer"></footer>
@@ -86,23 +88,23 @@
       </div>
     </div>
     <div class="toast-region" aria-live="polite"></div>
-    <script src="search-core.js"></script>
-    <script src="code-block-core.js"></script>
-    <script src="client-search.js"></script>
-    <script src="client-navigation.js"></script>
-    <script src="document-view.js"></script>
-    <script src="client-reading.js"></script>
-    <script src="client-library.js"></script>
-    <script src="client-llm-tools.js"></script>
-    <script src="client-viewer.js"></script>
-    <script src="client-annotation.js"></script>
-    <script src="client-find.js"></script>
-    <script src="client-api-renderer.js"></script>
-    <script src="client-api-snippets.js"></script>
-    <script src="client-api-headers.js"></script>
-    <script src="client-api-view.js"></script>
-    <script src="client-api-operations.js"></script>
-    <script src="client-api.js"></script>
-    <script src="script.js"></script>
+    <script src="search-core.js" defer></script>
+    <script src="code-block-core.js" defer></script>
+    <script src="client-search.js" defer></script>
+    <script src="client-navigation.js" defer></script>
+    <script src="document-view.js" defer></script>
+    <script src="client-reading.js" defer></script>
+    <script src="client-library.js" defer></script>
+    <script src="client-llm-tools.js" defer></script>
+    <script src="client-viewer.js" defer></script>
+    <script src="client-annotation.js" defer></script>
+    <script src="client-find.js" defer></script>
+    <script src="client-api-renderer.js" defer></script>
+    <script src="client-api-snippets.js" defer></script>
+    <script src="client-api-headers.js" defer></script>
+    <script src="client-api-view.js" defer></script>
+    <script src="client-api-operations.js" defer></script>
+    <script src="client-api.js" defer></script>
+    <script src="script.js" defer></script>
   </body>
 </html>

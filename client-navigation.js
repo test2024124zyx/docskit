@@ -235,13 +235,26 @@
       else scrollToHash(hash, "instant");
     });
   }
+  // 目录链接按标题 ID 建立索引；滚动高亮只切换新旧两项，避免每次回调全量查询 DOM。
+  const tocLinksById = new Map();
+  let activeTocId = "";
+  function indexTocLink(link) {
+    const id = link.dataset.headingId;
+    const links = tocLinksById.get(id);
+    if (links) links.push(link);
+    else tocLinksById.set(id, [link]);
+  }
   function setActiveToc(id) {
-    document.querySelectorAll(".toc__link").forEach((link) => {
-      const active = link.dataset.headingId === id;
-      link.classList.toggle("is-active", active);
-      if (active) link.setAttribute("aria-current", "location");
-      else link.removeAttribute("aria-current");
-    });
+    if (id === activeTocId) return;
+    for (const link of tocLinksById.get(activeTocId) || []) {
+      link.classList.remove("is-active");
+      link.removeAttribute("aria-current");
+    }
+    for (const link of tocLinksById.get(id) || []) {
+      link.classList.add("is-active");
+      link.setAttribute("aria-current", "location");
+    }
+    activeTocId = id;
   }
   function releaseTocScroll(requestId = state.tocScrollRequestId) {
     if (requestId !== state.tocScrollRequestId) return;
@@ -282,6 +295,8 @@
   function renderToc(headings) {
     releaseTocScroll();
     state.tocScrollRequestId += 1;
+    tocLinksById.clear();
+    activeTocId = "";
     const visible = (headings || []).filter((heading) => heading.level >= 2 && heading.level <= 4);
     if (mobileToc) {
       // 保留同一个目录节点；切换文档清理正文后再接到新首屏下方。
@@ -307,6 +322,7 @@
           event.stopImmediatePropagation();
           navigateToHeading(heading.id, link.getAttribute("href"));
         });
+        indexTocLink(link);
         list.appendChild(link);
       });
     }
