@@ -14,6 +14,7 @@ const ALLOWED_LITERAL = [
   /^12pt$/,                 // 打印使用物理单位
   /^90%$/,                  // 打印外链地址标注
   /^0 !important$/,         // 隐藏按钮文字
+  /^0$/,                    // 用图标替换文字时隐藏按钮文案
   /^\.[0-9]+em$/,           // 行内代码等相对正文的微调
   /^var\(--reading-font-size\)$/,   // 正文直接绑定阅读字号
   /^calc\(var\(--reading-font-size\)/
@@ -48,4 +49,19 @@ test("正文标题和表格按阅读字号缩放，不固定在像素尺寸", ()
   for (const pattern of scaled) {
     assert.match(styles, pattern, "正文标题与表格应跟随阅读字号缩放");
   }
+});
+
+// 允许保留的高优先级声明只有三类：hidden 语义、无障碍动效兜底、Swagger 焦点竞争。
+const ALLOWED_IMPORTANT = [
+  /^\[hidden\] \{ display: none !important; \}$/,
+  /^body \.api-reference \.swagger-ui :is\(button, a, input, textarea, select\):focus-visible/,
+  /^\s*\*, \*::before, \*::after \{ animation-duration: \.01ms !important; transition-duration: \.01ms !important; scroll-behavior: auto !important; \}$/
+];
+
+test("!important 仅保留语义兜底与第三方竞争，其余通过特异度或变量解决", () => {
+  const lines = styles.split(/\r?\n/).filter((line) => line.includes("!important") && !line.trim().startsWith("/*"));
+  for (const line of lines) {
+    assert.ok(ALLOWED_IMPORTANT.some((pattern) => pattern.test(line)), `未授权的高优先级声明：${line.trim()}`);
+  }
+  assert.equal(lines.length, 3, "!important 行数应与白名单一致");
 });
