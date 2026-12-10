@@ -5,11 +5,12 @@
     commonjs ? require("./client-api-renderer") : root.DocsKitApiRenderer,
     commonjs ? require("./client-api-snippets") : root.DocsKitApiSnippets,
     commonjs ? require("./client-api-view") : root.DocsKitApiView,
-    commonjs ? require("./client-api-operations") : root.DocsKitApiOperations
+    commonjs ? require("./client-api-operations") : root.DocsKitApiOperations,
+    commonjs ? require("./client-api-headers") : root.DocsKitApiHeaders
   );
   if (typeof module === "object" && module.exports) module.exports = api;
   else root.DocsKitApi = api;
-})(typeof window === "undefined" ? globalThis : window, function (renderer, snippets, view, operations) {
+})(typeof window === "undefined" ? globalThis : window, function (renderer, snippets, view, operations, headerTools) {
   "use strict";
   const REQUEST_TIMEOUT_MS = 30000;
   const LIBRARY_TIMEOUT_MS = 30000;
@@ -135,12 +136,20 @@
         defaultExpanded: true
       },
       oauth2RedirectUrl: new URL(`${(options.base || "").replace(/\/$/, "")}/vendor/oauth2-redirect.html`, window.location.href).href,
-      plugins: [() => ({ fn: { requestSnippetGenerator_javascript: snippets.javascript, requestSnippetGenerator_python: snippets.python } }), view.plugin],
+      plugins: [
+        () => ({ fn: { requestSnippetGenerator_javascript: snippets.javascript, requestSnippetGenerator_python: snippets.python } }),
+        (system) => view.plugin(system, {
+          // 请求示例与真实请求共享同一份自定义请求头，名称冲突时以用户配置为准。
+          prepareRequest: (request) => headerTools.mergeRequestHeaders(request, options.headerState?.entries || []),
+          subscribe: options.headerState?.subscribe
+        })
+      ],
       requestInterceptor(request) {
         if (request.loadSpec) throw new Error("已阻止 API 组件自动读取外部规范或引用，请使用已打包的本地合同。");
         request.credentials = "omit";
         request.redirect = "error";
         request.userFetch = configuration.customFetch;
+        if (options.headerState) request.headers = headerTools.mergeHeaders(request.headers, options.headerState.entries);
         return request;
       },
       async customFetch(input, init = {}) {
@@ -338,7 +347,10 @@
     unmount();
     const window = container.ownerDocument.defaultView;
     const baseUrlState = { value: "" };
-    const context = { container, theme: options.theme, controllers: new Set(), renderer: null, tools: null, baseUrlState, originalDarkMode: window.document.documentElement.classList.contains("dark-mode") };
+    const headerState = headerTools?.createState
+      ? headerTools.createState({ window, documentPath: options.documentPath || "" })
+      : null;
+    const context = { container, theme: options.theme, controllers: new Set(), renderer: null, tools: null, baseUrlState, headerState, originalDarkMode: window.document.documentElement.classList.contains("dark-mode") };
     active = context;
     container.setAttribute("aria-busy", "true");
     container.textContent = "正在加载 API 文档与在线调试…";
@@ -353,7 +365,7 @@
       const swaggerHost = window.document.createElement("div");
       swaggerHost.className = "api-swagger-host";
       container.append(toolbarHost, swaggerHost);
-      const configurationOptions = { ...options, window, controllers: context.controllers, isActive: () => active === context, baseUrlState };
+      const configurationOptions = { ...options, window, controllers: context.controllers, isActive: () => active === context, baseUrlState, headerState };
       context.configuration = createConfiguration(reference, configurationOptions);
       context.tools = operations?.create ? operations.create({
         window,
@@ -361,6 +373,7 @@
         toolbarHost,
         documentPath: options.documentPath || "",
         baseUrlState,
+        headerState,
         defaultBaseUrl: context.configuration.defaultBaseUrl,
         allowedOrigins: context.configuration.allowedOrigins
       }) : null;

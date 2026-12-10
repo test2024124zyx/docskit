@@ -15,6 +15,7 @@ test("应用和 vendor 代码每次使用前重新验证，发布更新后相同
     ["/client-api.js", "client-api.js"],
     ["/client-api-renderer.js", "client-api-renderer.js"],
     ["/client-api-snippets.js", "client-api-snippets.js"],
+    ["/client-api-headers.js", "client-api-headers.js"],
     ["/client-api-view.js", "client-api-view.js"],
     ["/client-api-operations.js", "client-api-operations.js"],
     ["/client-reading.js", "client-reading.js"],

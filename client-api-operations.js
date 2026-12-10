@@ -1,9 +1,11 @@
 /* API 接口切换、Base URL 与调试历史抽屉；localStorage 不可用时自动降级。 */
 (function (root, factory) {
-  if (typeof module === "object" && module.exports) module.exports = factory();
-  else root.DocsKitApiOperations = factory();
-})(typeof window === "undefined" ? globalThis : window, function () {
+  if (typeof module === "object" && module.exports) module.exports = factory(root);
+  else root.DocsKitApiOperations = factory(root);
+})(typeof window === "undefined" ? globalThis : window, function (root) {
   "use strict";
+
+  const headerTools = root.DocsKitApiHeaders || (typeof require === "function" ? require("./client-api-headers") : null);
 
   const MAX_BODY_CHARS = 256 * 1024;
   const MAX_TOTAL_BYTES = 2 * 1024 * 1024;
@@ -18,7 +20,7 @@
   const MAX_BASE_URL_HISTORY = 10;
   let instanceSequence = 0;
   // 凭据类请求头只在当前请求中使用，不写入 localStorage。
-  const SENSITIVE_HEADER = /^(?:authorization|cookie|proxy-authorization|x-api-key|x-auth-token)$/i;
+  const SENSITIVE_HEADER = /(?:^|[-_])(?:authorization|cookie|auth|token|secret|api-?key|key)(?:$|[-_])/i;
   const HISTORY_ICON = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 12a9 9 0 1 0 3-6.7L3 8.5M3 3v5.5h5.5M12 7v5l3 2"/></svg>';
   const COPY_ICON = '<svg viewBox="0 0 24 24" aria-hidden="true"><rect x="8" y="8" width="11" height="11" rx="1.5" /><path d="M5 16V5a1 1 0 0 1 1-1h11" /></svg>';
 
@@ -192,7 +194,7 @@
     try { return JSON.stringify(JSON.parse(text), null, 2); } catch { return text; }
   }
 
-  function create({ window, container, toolbarHost, documentPath, baseUrlState, defaultBaseUrl, allowedOrigins }) {
+  function create({ window, container, toolbarHost, documentPath, baseUrlState, headerState, defaultBaseUrl, allowedOrigins }) {
     // 浏览器与 JSDOM 测试都通过传入的 window 访问文档对象。
     const document = window.document;
     const baseState = baseUrlState || { value: "" };
@@ -212,6 +214,7 @@
     let openMenu = null;
     let documentClickHandler = null;
     let menuEscapeHandler = null;
+    let headerEditor = null;
 
     function closeOpenMenu() {
       if (!openMenu) return;
@@ -673,6 +676,10 @@
       switcher.className = "api-operation-switcher";
       operationField = buildOperationField();
       switcher.append(operationField, buildBaseUrl());
+      if (headerState && headerTools?.createEditor) {
+        headerEditor = headerTools.createEditor({ window, state: headerState });
+        switcher.append(headerEditor.element);
+      }
       if (toolbarHost) toolbarHost.append(switcher);
       else container.parentNode.insertBefore(switcher, container);
       applySelection(operations[0]?.key || "");
@@ -722,6 +729,9 @@
       drawer?.root.remove();
       drawer?.overlay.remove();
       drawer = null;
+      headerEditor?.destroy();
+      headerEditor?.element.remove();
+      headerEditor = null;
       switcher?.remove();
       switcher = null;
       operations = [];

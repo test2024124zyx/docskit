@@ -33,7 +33,7 @@ const PUBLIC_ROOT_FILES = Object.freeze([SKILL_INSTALL_PATH, SKILL_ARCHIVE_PATH]
 const STATIC_RESOURCE_PATHS = new Set([
   "/", "/index.html", "/script.js", "/styles.css", "/robots.txt", "/sitemap.xml",
   "/search-core.js", "/code-block-core.js", "/client-search.js", "/client-navigation.js", "/client-api.js",
-  "/client-api-renderer.js", "/client-api-snippets.js", "/client-api-view.js", "/client-api-operations.js", "/document-view.js",
+  "/client-api-renderer.js", "/client-api-snippets.js", "/client-api-headers.js", "/client-api-view.js", "/client-api-operations.js", "/document-view.js",
   "/client-reading.js", "/client-library.js", "/client-viewer.js", "/client-annotation.js", "/client-find.js",
   ...PUBLIC_ROOT_FILES.map((relativePath) => `/${relativePath}`)
 ]);

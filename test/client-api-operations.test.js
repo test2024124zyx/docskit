@@ -4,6 +4,7 @@ const assert = require("node:assert/strict");
 const test = require("node:test");
 const { JSDOM } = require("jsdom");
 const operations = require("../client-api-operations");
+const headers = require("../client-api-headers");
 const codeBlock = require("../code-block-core");
 
 function createHarness() {
@@ -44,6 +45,24 @@ function createTools(window, container, toolbarHost, overrides = {}) {
     ...overrides
   });
 }
+
+test("工具栏渲染自定义请求头编辑器并写入当前会话", () => {
+  const { window, container, toolbarHost } = createHarness();
+  const headerState = headers.createState({ window, documentPath: "api.md" });
+  const tools = createTools(window, container, toolbarHost, { headerState });
+  try {
+    tools.start();
+    const editor = toolbarHost.querySelector(".api-headers");
+    assert.ok(editor);
+    editor.querySelector(".api-headers__toggle").click();
+    editor.querySelector(".api-headers__add").click();
+    const name = editor.querySelector(".api-header-row__name");
+    name.value = "X-Tenant-Id";
+    name.dispatchEvent(new window.Event("input", { bubbles: true }));
+    const saved = JSON.parse(window.sessionStorage.getItem("docskit-api-headers:api.md"));
+    assert.equal(saved[0].name, "X-Tenant-Id");
+  } finally { tools.unmount(); }
+});
 
 test("接口切换器只展示当前接口，并在请求地址旁注入操作图标", () => {
   const { window, container, toolbarHost } = createHarness();
@@ -133,7 +152,12 @@ test("每次请求写入历史，截断超长正文并过滤凭据请求头", as
       status: response.status,
       statusText: response.statusText,
       headers: response.headers,
-      requestHeaders: [["Authorization", "Bearer secret"], ["Content-Type", "application/json"]],
+      requestHeaders: [
+        ["Authorization", "Bearer secret"],
+        ["X-Api-Token", "token-value"],
+        ["X-Request-Id", "request-1"],
+        ["Content-Type", "application/json"]
+      ],
       response,
       durationMs: 9
     });
@@ -143,7 +167,7 @@ test("每次请求写入历史，截断超长正文并过滤凭据请求头", as
     assert.equal(history[0].body.length, operations.MAX_BODY_CHARS);
     assert.equal(history[0].truncated, true);
     assert.deepEqual(history[0].headers.map(([name]) => name.toLowerCase()), ["content-type"]);
-    assert.deepEqual(history[0].requestHeaders, [["Content-Type", "application/json"]]);
+    assert.deepEqual(history[0].requestHeaders, [["X-Request-Id", "request-1"], ["Content-Type", "application/json"]]);
 
     await operations.recordResponse(window, {
       documentPath: "api.md",

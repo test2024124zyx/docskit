@@ -3,17 +3,17 @@
 const assert = require("node:assert/strict");
 const test = require("node:test");
 const api = require("../client-api");
-const view = require("../client-api-view");
+const headers = require("../client-api-headers");
 const { createSwaggerWindow, waitFor, button } = require("./helpers/swagger");
 
-async function mountSnippets(t, snippetOptions = {}) {
+async function mountSnippets(t, snippetOptions = {}, prepareOptions = () => ({})) {
   const context = createSwaggerWindow(t);
   const { window, container } = context;
   const requests = [];
   window.fetch = async (input) => { requests.push(String(input)); return new Response("完成", { headers: { "Content-Type": "text/plain" } }); };
   const spec = { openapi: "3.1.0", info: { title: "代码示例", version: "1" }, servers: [{ url: "/" }], paths: { "/items": { get: { responses: { "200": { description: "成功" } } } } } };
-  const config = api.createConfiguration({ spec }, { window });
-  window.SwaggerUIBundle({ ...config, domNode: container, docExpansion: "full", syntaxHighlight: { activated: false }, requestSnippets: { ...config.requestSnippets, ...snippetOptions }, plugins: [...config.plugins, view.plugin] });
+  const config = api.createConfiguration({ spec }, { window, ...prepareOptions(window) });
+  window.SwaggerUIBundle({ ...config, domNode: container, docExpansion: "full", syntaxHighlight: { activated: false }, requestSnippets: { ...config.requestSnippets, ...snippetOptions }, plugins: [...config.plugins] });
   await waitFor(() => container.querySelector(".try-out__btn"), "调试入口未加载");
   container.querySelector(".try-out__btn").click();
   await waitFor(() => button(container, "Execute"), "发送操作未启用");
@@ -104,6 +104,20 @@ test("未提供可用代码语言时不生成失效页签", async (t) => {
   assert.deepEqual(errors, []);
 });
 
+test("自定义请求头同步到请求示例并跟随编辑更新", async (t) => {
+  let headerState = null;
+  let entry = null;
+  const { container } = await mountSnippets(t, {}, (window) => {
+    headerState = headers.createState({ window, documentPath: "api.md" });
+    entry = headerState.addEntry({ name: "X-Tenant-Id", value: "team-a" });
+    return { headerState };
+  });
+  const snippets = () => container.querySelector(".request-snippets")?.textContent || "";
+  await waitFor(() => snippets().includes("team-a"), "请求示例未包含自定义请求头");
+  headerState.updateEntry(entry.id, { value: "team-b" });
+  await waitFor(() => snippets().includes("team-b"), "请求示例未跟随请求头更新");
+});
+
 test("底部模型目录不再渲染，接口内部模型引用仍保留", async (t) => {
   const { window, container } = createSwaggerWindow(t);
   const spec = {
@@ -113,7 +127,7 @@ test("底部模型目录不再渲染，接口内部模型引用仍保留", async
     components: { schemas: { Item: { type: "object", properties: { id: { type: "string" } } } } }
   };
   const config = api.createConfiguration({ spec }, { window });
-  window.SwaggerUIBundle({ ...config, domNode: container, docExpansion: "full", syntaxHighlight: { activated: false }, plugins: [...config.plugins, view.plugin] });
+  window.SwaggerUIBundle({ ...config, domNode: container, docExpansion: "full", syntaxHighlight: { activated: false }, plugins: [...config.plugins] });
   await waitFor(() => container.querySelector(".opblock"), "接口未渲染");
   assert.equal(container.querySelector(".models"), null);
 });

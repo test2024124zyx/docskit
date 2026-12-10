@@ -3,6 +3,7 @@ const assert = require("node:assert/strict");
 const test = require("node:test");
 const { JSDOM } = require("jsdom");
 const api = require("../client-api");
+const headers = require("../client-api-headers");
 const renderer = require("../client-api-renderer");
 const reference = { connectSources: ["https://api.docs.test"], spec: { openapi: "3.1.0", info: { title: "查询接口", version: "1" }, servers: [{ url: "https://api.docs.test" }], paths: {} } };
 
@@ -54,6 +55,20 @@ test("主动请求保留认证头，拒绝隐式Cookie、重定向和非法来�
   for (const [url, error] of [["file:///private", /HTTP/], ["https://user:password@api.docs.test/users", /用户名/], ["https://api.docs.test.evil.test/", /未声明/]]) await assert.rejects(config.customFetch(url), error);
   assert.equal(calls.length, 2);
   await assert.rejects(api.createConfiguration({ spec: reference.spec }, { window }).customFetch("https://api.docs.test/"), /未声明/);
+});
+
+test("自定义请求头注入拦截器并覆盖同名头，保留头被过滤", (t) => {
+  const { window } = fixture(t);
+  const headerState = headers.createState({ window, documentPath: "api.md" });
+  headerState.addEntry({ name: "X-Tenant-Id", value: "team-a" });
+  headerState.addEntry({ name: "Authorization", value: "Bearer custom" });
+  headerState.addEntry({ name: "Cookie", value: "session=1" });
+  const config = api.createConfiguration(reference, { window, headerState });
+  const request = config.requestInterceptor({ headers: { Authorization: "Bearer old", Accept: "application/json" } });
+  assert.equal(request.headers.Authorization, "Bearer custom");
+  assert.equal(request.headers["X-Tenant-Id"], "team-a");
+  assert.equal(request.headers.Accept, "application/json");
+  assert.equal(request.headers.Cookie, undefined);
 });
 
 test("离开页面正式卸载视图、取消请求，并拒绝迟到的发送动作", async (t) => {

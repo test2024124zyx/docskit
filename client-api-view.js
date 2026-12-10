@@ -8,7 +8,7 @@
 })(typeof window === "undefined" ? globalThis : window, function (codeBlock) {
   "use strict";
 
-  function plugin(system) {
+  function plugin(system, options = {}) {
     const React = system.React;
     const element = React.createElement;
     const runtime = typeof window === "undefined" ? globalThis : window;
@@ -45,10 +45,14 @@
       const generators = requestSnippetsSelectors.getSnippetGenerators();
       const entries = Array.from(generators.entries());
       const [selected, setSelected] = React.useState(entries[0]?.[0]);
+      const [, refresh] = React.useReducer((value) => value + 1, 0);
+      // 自定义请求头变化时重新生成示例，保证复制的代码与真实请求一致。
+      React.useEffect(() => (options.subscribe ? options.subscribe(refresh) : undefined), []);
+      const effectiveRequest = options.prepareRequest ? options.prepareRequest(request) : request;
       const id = React.useId();
       const active = generators.has(selected) ? selected : entries[0]?.[0];
       const generator = generators.get(active);
-      const code = generator ? generator.get("fn")(request) : "";
+      const code = generator ? generator.get("fn")(effectiveRequest) : "";
       const label = generator ? generator.get("title") : "";
       const language = generator ? generator.get("syntax") || "text" : "text";
       if (!entries.length) return null;
