@@ -291,7 +291,12 @@
 
   function loadStaticSearchIndex() {
     if (!state.staticSearchPromise) {
-      state.staticSearchPromise = requestJson(staticUrl("search-index.json")).then((payload) => Array.isArray(payload) ? payload : payload.documents || []).catch((error) => {
+      state.staticSearchPromise = requestJson(staticUrl("search-index.json")).then((payload) => {
+        const documents = Array.isArray(payload) ? payload : payload.documents || [];
+        // 加载后立即分片预计算搜索索引；用户打开搜索时通常已经完成。
+        searchCore.warmSearchIndex?.(documents)?.catch?.(() => { /* 搜索时会同步重建 */ });
+        return documents;
+      }).catch((error) => {
         state.staticSearchPromise = null;
         throw error;
       });
@@ -302,6 +307,8 @@
   async function fetchSearchPage(query, offset, controller) {
     if (staticBuildData()) {
       const documents = await loadStaticSearchIndex();
+      // 预热未完成时等待剩余批次，避免在事件循环里同步构建整份索引。
+      await searchCore.warmSearchIndex?.(documents);
       return searchCore.searchDocuments(documents, query, {
         limit: SEARCH_LIMIT + 1,
         offset,

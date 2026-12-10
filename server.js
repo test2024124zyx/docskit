@@ -15,7 +15,7 @@ const {
   compareNames, creationTime, assertDirectoryDepth, assertDocumentCount, scanDocuments,
   scanFilesystemSignature, createDocumentIndexState, createDocumentIndexStore, preferredDocument
 } = require("./server-index");
-const { searchDocuments, normalizeSearchText } = require("./search-core");
+const { searchDocuments, warmSearchIndex, normalizeSearchText } = require("./search-core");
 const { renderLlms, exportMarkdown } = require("./server-exports");
 const { apiConnectSources } = require("./server-api-policy");
 const { handleProxyRequest } = require("./server-proxy");
@@ -382,6 +382,18 @@ function makeSearchSnippet(plain, query) {
 }
 
 const MAX_SEARCH_RESULT_LIMIT = 100;
+// 每个文档数组只调度一次搜索索引预热；数组被索引替换后 WeakSet 自动回收。
+const warmedDocumentIndexes = new WeakSet();
+
+// 首屏响应发送后再分片构建搜索索引，避免把冷启动成本压到扫描或渲染主线程。
+// 搜索请求会等待同一预热任务；预热失败时搜索路径会同步重建并返回真实错误。
+function scheduleSearchWarmup(documents) {
+  if (!documents || !documents.length || warmedDocumentIndexes.has(documents)) return;
+  warmedDocumentIndexes.add(documents);
+  setImmediate(() => {
+    warmSearchIndex(documents).catch(() => { /* 交给后续搜索请求处理 */ });
+  });
+}
 
 function makeSearchResults(documents, query, config) {
   const byPath = new Map(documents.map((document) => [document.path, document]));
@@ -654,7 +666,11 @@ async function handleRequest(request, response, options = {}) {
 
   const current = await loadCurrentConfig();
   const { config, docsDir } = current;
-  const loadIndex = () => indexLoader(docsDir, { maxBytes: config.limits?.indexBytes });
+  const loadIndex = async () => {
+    const index = await indexLoader(docsDir, { maxBytes: config.limits?.indexBytes });
+    scheduleSearchWarmup(index.documents);
+    return index;
+  };
   const siteOrigin = trustedSiteOrigin(config, requestUrl);
 
   if (requestUrl.pathname === "/readyz") {
@@ -712,6 +728,8 @@ async function handleRequest(request, response, options = {}) {
     const requestedLimit = Number.parseInt(requestUrl.searchParams.get("limit") || String(SEARCH_RESULT_LIMIT), 10);
     const limit = Math.min(Math.max(Number.isSafeInteger(requestedLimit) ? requestedLimit : SEARCH_RESULT_LIMIT, 1), MAX_SEARCH_RESULT_LIMIT);
     const { documents } = await loadIndex();
+    // 等待预热完成或同步补完，确保请求返回时索引已就绪；分片预热期间不阻塞事件循环。
+    await warmSearchIndex(documents);
     const all = cachedSearchResults(documents, query, config);
     const filtered = dir ? all.filter((result) => result.path === dir || result.path.startsWith(`${dir}/`)) : all;
     return jsonResponse(response, 200, { query, results: filtered.slice(offset, offset + limit), total: filtered.length, offset, limit, dir }, { request });
