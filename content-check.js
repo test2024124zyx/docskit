@@ -204,6 +204,9 @@ async function inspectLinks(documents, docsDir, result) {
       asset: (target) => { links.push({ type: "asset", target }); return `/assets/${encodeURI(target)}`; }
     } });
     rendered.set(document.path, { ...output, links, ids: anchorIds(output.html) });
+    for (const warning of output.compatibility || []) {
+      result.warnings.push(diagnostic(document.file, (document.offset || 0) + (warning.line || 1), "markdown-compat-fallback", warning.message));
+    }
   }
   for (const document of documents.values()) {
     const output = rendered.get(document.path);

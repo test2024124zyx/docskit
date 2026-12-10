@@ -504,19 +504,51 @@ const result = await response.json();
 
 支持的附件扩展名包括 `.pdf`、`.doc`、`.docx`、`.xls`、`.xlsx`、`.ppt`、`.pptx`、`.zip`、`.tar`、`.gz`、`.7z`、`.rar`、`.epub`、`.csv`、`.txt`、`.json`、`.xml`、`.log` 等。附件接口不会暴露 Markdown、隐藏文件、配置文件、符号链接和越界路径。
 
-## 原生 HTML 与安全
+## 原生 HTML 与兼容性
 
-原生 HTML 会按文本转义，不会注入页面结构；脚本和事件属性不会执行。链接只允许 `http`、`https`、`mailto` 和 `tel` 等安全协议，图片只允许安全的远程地址或 `data:image` 数据。
+DocsKit 会转换常见文档平台的 Markdown 写法：
+
+| 写法 | 处理方式 |
+| --- | --- |
+| HTML 实体 `&nbsp;`、`&copy;` | 解码为对应字符 |
+| Emoji 短码 `:smile:` | 转换为 Emoji |
+| `::: tip`、`::: warning`、`!!! note` | 转换为提示框 |
+| `::: details`、`<details>` | 转换为可折叠详情块 |
+| `<Tabs>`、`::: tabs` | 代码标签页转换为多语言代码组，普通标签页转换为详情块 |
+| `{#custom-id}` 标题属性 | 保留自定义锚点 |
+| `.html` 页面链接 | 指向同名 Markdown 文档 |
+| 安全 HTML 标签 | 白名单清洗后渲染 |
+| MDX/JSX、未知组件和未知容器 | 显示带提示的源码块 |
+
+安全 HTML 支持 `kbd`、`mark`、`details`、`img`、`table`、`br` 等常见标签；脚本、iframe、事件属性和不安全 URL 会被移除。HTML 中的相对链接和图片会按当前文档路径解析。无法自动转换的内容不会执行，也不会静默丢失，`npm run check` 会列出对应文件和行号。
 
 ````markdown
-<strong>HTML 标签会按文本显示</strong>
-<script>alert("不会执行")</script>
+<kbd>Ctrl</kbd> + <mark>高亮</mark>
+
+<details>
+<summary>更多说明</summary>
+
+详情块中的 **Markdown** 会正常渲染。
+</details>
+
+::: tip
+提示框也可以使用平台容器写法。
+:::
 ````
 
 预览：
 
-<strong>HTML 标签会按文本显示</strong>
-<script>alert("不会执行")</script>
+<kbd>Ctrl</kbd> + <mark>高亮</mark>
+
+<details>
+<summary>更多说明</summary>
+
+详情块中的 **Markdown** 会正常渲染。
+</details>
+
+::: tip
+提示框也可以使用平台容器写法。
+:::
 
 ## 配置站点
 
@@ -534,3 +566,4 @@ const result = await response.json();
 - [ ] 代码围栏闭合，表格分隔线和列数正确。
 - [ ] 公式、Mermaid、代码组和附件在页面中实际渲染正常。
 - [ ] 标题锚点和引用式链接定义没有失效。
+- [ ] `npm run check` 输出中的兼容回退提示均已确认，必要内容已改写为 DocsKit 原生语法。

@@ -5,6 +5,7 @@ const http = require("node:http");
 const os = require("node:os");
 const path = require("node:path");
 const test = require("node:test");
+const { JSDOM } = require("jsdom");
 
 const { classifyAsset, isDownloadableAsset, mediaMimeType } = require("../media-types");
 const { assetMaxBytes, isPublicAssetPath, parseByteRange, vendorResourcePath, contentDisposition } = require("../server-assets");
@@ -493,7 +494,10 @@ test("Markdown 解析器支持嵌套结构、引用链接、脚注和安全行�
   assert.match(rendered.html, /href="\/\?doc=getting-started%2Finstallation\.md"/);
   assert.match(rendered.html, /src="\/api\/asset\?path=guide%2Fimages%2Fexample\.png"/);
   assert.match(rendered.html, /href="#"[^>]*>危险<\/a>/);
-  assert.match(rendered.html, /&lt;script&gt;alert\(1\)&lt;\/script&gt;/);
+  // 原生脚本标签被降级为可见源码，不生成可执行标签。
+  assert.doesNotMatch(rendered.html, /<script\b/i);
+  assert.match(rendered.html, /&lt;script&gt;/);
+  assert.match(rendered.html, /alert\(1\)/);
   assert.match(rendered.html, /<ul><li><p>父项<\/p>\s*<ul><li><p>子项<\/p>\s*<ol><li><p>深层有序项<\/p><\/li><\/ol><\/li><\/ul><\/li>/);
   assert.match(rendered.html, /<input type="checkbox" disabled \/>/);
   assert.match(rendered.html, /<input type="checkbox" disabled checked \/>/);
@@ -558,7 +562,17 @@ test("Markdown 解析器对恶意和随机损坏输入保持安全回退", () =>
   }
   corpus.forEach((source) => {
     const html = renderMarkdown(source, "security.md").html;
-    assert.doesNotMatch(html, /<script\b|<iframe\b|<[^>]+\son\w+\s*=/i);
+    const dom = new JSDOM(html);
+    try {
+      assert.equal(dom.window.document.querySelector("script, iframe"), null);
+      for (const element of dom.window.document.querySelectorAll("*")) {
+        for (const attribute of element.attributes) {
+          assert.doesNotMatch(attribute.name, /^on/i);
+        }
+      }
+    } finally {
+      dom.window.close();
+    }
     assert.doesNotMatch(html, /href="(?:javascript|vbscript|file):/i);
   });
 });
@@ -830,6 +844,9 @@ test("任务列表渲染为只读复选框并隐藏列表标记", () => {
   // GFM 要求标记后至少一个空白；普通列表项不应被当作任务。
   assert.doesNotMatch(renderMarkdown("- [x]紧贴文字", "tasks.md").html, /task-item/);
   assert.doesNotMatch(renderMarkdown("- 普通项", "tasks.md").html, /task-list-item/);
-  // 任务文字仍按纯文本转义。
-  assert.match(renderMarkdown("- [x] <img src=x>", "tasks.md").html, /&lt;img src=x&gt;/);
+  // 任务文字中的安全 HTML 会保留，危险属性和脚本不会执行。
+  const taskImage = renderMarkdown("- [x] <img src=x onerror=alert(1)>", "tasks.md").html;
+  assert.match(taskImage, /<img /);
+  assert.doesNotMatch(taskImage, /onerror/i);
+  assert.doesNotMatch(renderMarkdown("- [x] <script>alert(1)</script>", "tasks.md").html, /<script\b/i);
 });

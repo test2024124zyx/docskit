@@ -58,6 +58,18 @@ test("front matter 语法和字段类型严格校验，未知字段给出可追�
   assert.ok(result.warnings.some((item) => item.code === "front-matter-unknown"));
 });
 
+test("兼容回退在内容检查中作为可追踪提示，不阻断构建", async (t) => {
+  const options = await fixture(t, {
+    "README.md": "# 首页\n\n<script>alert(1)</script>\n\n::: tabs\n内容\n:::\n"
+  });
+  const result = await checkContent(options);
+  assert.deepEqual(result.errors, []);
+  const fallback = result.warnings.filter((item) => item.code === "markdown-compat-fallback");
+  assert.equal(fallback.length, 2);
+  assert.ok(fallback.every((item) => item.file === path.join(options.docsDir, "README.md") && item.line > 0));
+  assert.doesNotThrow(() => assertContentValid(result));
+});
+
 test("损坏 JSON 和错误配置类型不能悄悄回退通过检查", async (t) => {
   const options = await fixture(t, { "README.md": "# 首页\n" }, "{\n  \"site\":\n}");
   const invalidJson = await checkContent(options);

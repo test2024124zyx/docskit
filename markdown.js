@@ -5,6 +5,7 @@ const katex = require("katex");
 const { classifyAsset, isDownloadableAsset } = require("./media-types");
 const { escapeHtml, normalizeSource, parseValue, splitFrontMatter, stripMarkdown, humanizeName, firstHeading, firstParagraph } = require("./markdown-text");
 const { renderCodeBlock, renderCodeGroup, wrapHighlightedCode, normalizeCodeOptions } = require("./markdown-code");
+const compat = require("./markdown-compat");
 
 const DEFAULT_SECTION_PREFIX = "section";
 const DEFAULT_CODE_LANGUAGE = "code";
@@ -292,12 +293,14 @@ function markdownTarget(rawTarget, currentPath, kind, links = {}) {
   } catch (error) {
     return { href: "#", external: false };
   }
-  const relativePath = decodedPath.startsWith("/")
-    ? decodedPath.slice(1)
-    : path.posix.join(path.posix.dirname(normalizeRelative(currentPath)), decodedPath);
+  // 兼容从其他文档平台迁移时常见的 .html 页面链接，统一指向同名 Markdown 文档。
+  const compatibilityPath = /\.html?$/i.test(decodedPath) ? decodedPath.replace(/\.html?$/i, ".md") : decodedPath;
+  const relativePath = compatibilityPath.startsWith("/")
+    ? compatibilityPath.slice(1)
+    : path.posix.join(path.posix.dirname(normalizeRelative(currentPath)), compatibilityPath);
   const resolved = path.posix.normalize(relativePath);
   if (!resolved || resolved.startsWith("../") || resolved === ".." || resolved.includes("\0")) return { href: "#", external: false };
-  if (/\.(md|markdown)$/i.test(decodedPath)) {
+  if (/\.(md|markdown)$/i.test(compatibilityPath)) {
     const href = typeof links.document === "function"
       ? links.document(resolved, hash)
       : `/?doc=${encodeURIComponent(resolved)}${hash}`;
@@ -554,8 +557,16 @@ function renderInlineTokens(source, context) {
         if (footnote) token = { html: footnote, nextIndex: footnoteEnd + 1 };
       }
       if (!token) token = renderLinkAt(source, index, context, false, scanState);
-    } else if (source[index] === "<") token = renderAngleAutolink(source, index);
-    else if (source[index] === ":") token = renderIcon(source, index);
+    } else if (source[index] === "<") {
+      token = renderAngleAutolink(source, index);
+      if (!token) token = compat.renderInlineHtml(source, index, {
+        resolveLink: (target) => markdownTarget(target, context.currentPath, "document", context.links),
+        resolveImage: (target) => imageTarget(target, context.currentPath, context.links)
+      });
+    } else if (source[index] === ":") {
+      token = renderIcon(source, index);
+      if (!token) token = compat.renderEmoji(source, index);
+    } else if (source[index] === "&") token = compat.renderEntity(source, index);
     else if (source[index] === "$") token = renderMathAt(source, index);
     else if (["*", "_", "~"].includes(source[index])) token = renderDelimiter(source, index, context, scanState);
     else if ((index === 0 || !isWordCharacter(source[index - 1])) && /[hw]/i.test(source[index])) token = renderAutolink(source, index);
@@ -697,6 +708,30 @@ function parseBlocks(lines, start, end, context, skipped, depth = 0) {
         continue;
       }
     }
+    const detailsBlock = lines[index].match(/^\s{0,3}:::\s*details(-open)?(?:\s+(.*))?\s*$/i);
+    if (detailsBlock) {
+      let cursor = index + 1;
+      let fence = null;
+      let depth = 0;
+      for (; cursor < end; cursor += 1) {
+        if (fence) {
+          if (isFenceClose(lines[cursor], fence[1][0], fence[1].length)) fence = null;
+        } else {
+          const nextFence = isFenceStart(lines[cursor]);
+          if (nextFence) fence = nextFence;
+          else if (/^\s{0,3}:::\s*$/.test(lines[cursor])) {
+            if (depth === 0) break;
+            depth -= 1;
+          } else if (/^\s{0,3}:::\s*\S/.test(lines[cursor])) depth += 1;
+        }
+      }
+      if (cursor < end) {
+        const children = parseBlocks(lines, index + 1, cursor, context, skipped, depth + 1);
+        nodes.push({ type: "details", title: (detailsBlock[2] || "").trim(), open: Boolean(detailsBlock[1]), children });
+        index = cursor + 1;
+        continue;
+      }
+    }
     if (isMathBlockDelimiter(lines[index])) {
       const formula = [];
       index += 1;
@@ -738,12 +773,14 @@ function parseBlocks(lines, start, end, context, skipped, depth = 0) {
     }
     const heading = lines[index].match(/^\s{0,3}(#{1,6})[ \t]+(.+?)\s*#*\s*$/);
     if (heading) {
-      nodes.push({ type: "heading", level: heading[1].length, text: heading[2].trim() });
+      const parsedHeading = splitHeadingAttributes(heading[2].trim());
+      nodes.push({ type: "heading", level: heading[1].length, text: parsedHeading.text, id: parsedHeading.id });
       index += 1;
       continue;
     }
     if (index + 1 < end && lines[index].trim() && /^(?:\s{0,3}=+|\s{0,3}-+)\s*$/.test(lines[index + 1])) {
-      nodes.push({ type: "heading", level: lines[index + 1].trim().startsWith("=") ? 1 : 2, text: lines[index].trim() });
+      const parsedHeading = splitHeadingAttributes(lines[index].trim());
+      nodes.push({ type: "heading", level: lines[index + 1].trim().startsWith("=") ? 1 : 2, text: parsedHeading.text, id: parsedHeading.id });
       index += 2;
       continue;
     }
@@ -794,6 +831,18 @@ function slugify(value, index) {
   return clean || `${DEFAULT_SECTION_PREFIX}-${index}`;
 }
 
+// \u517c\u5bb9 VuePress/Docusaurus \u7684\u6807\u9898\u5c5e\u6027\u8bed\u6cd5\uff1a\u4fdd\u7559\u81ea\u5b9a\u4e49 id\uff0c\u5ffd\u7565\u6837\u5f0f\u7c7b\u3002
+function splitHeadingAttributes(value) {
+  const text = String(value || "");
+  const match = text.match(/\s*\{([^{}]+)\}\s*$/);
+  if (!match) return { text: text.trim(), id: "" };
+  const idToken = match[1].trim().split(/\s+/).find((token) => /^#[\w\u4e00-\u9fff-]+$/.test(token));
+  return {
+    text: text.slice(0, match.index).trim(),
+    id: idToken ? idToken.slice(1) : ""
+  };
+}
+
 function renderInline(source, currentPath) {
   return renderInlineTokens(String(source ?? ""), createContext(currentPath));
 }
@@ -826,7 +875,7 @@ function renderBlocks(nodes, context, options = {}, state = createRenderState(),
   const { headings, headingIds } = state;
   return nodes.map((node) => {
     if (node.type === "heading") {
-      const id = slugify(node.text, headings.length + 1);
+      const id = node.id || slugify(node.text, headings.length + 1);
       let uniqueId = id;
       let suffix = 2;
       while (headingIds.has(uniqueId)) {
@@ -844,6 +893,11 @@ function renderBlocks(nodes, context, options = {}, state = createRenderState(),
     }
     if (node.type === "code") return renderCodeBlock(node, renderOptions.code, renderMathBlock);
     if (node.type === "codeGroup") return renderCodeGroup(node, ++state.codeGroupCount, renderOptions.code, renderMathBlock);
+    if (node.type === "details") {
+      const content = renderBlocks(node.children, context, {}, state, renderOptions);
+      const summary = node.title ? renderInlineTokens(node.title, context) : "详细信息";
+      return `<details class="markdown-details"${node.open ? " open" : ""}><summary>${summary}</summary>${content}</details>`;
+    }
     if (node.type === "math") return renderMathBlock(node.code);
     if (node.type === "thematicBreak") return "<hr />";
     if (node.type === "blockquote") {
@@ -892,22 +946,29 @@ function parseMarkdown(source, currentPath) {
 }
 
 function renderMarkdown(source, currentPath, options = {}) {
-  const parsed = parseMarkdown(source, currentPath);
   const renderOptions = normalizeRenderOptions(options);
+  // 先归一化外部平台语法和安全 HTML，再交给主解析器；HTML 占位符在渲染完成后回填。
+  const prepared = compat.prepare(source, {
+    resolveLink: (target) => markdownTarget(target, currentPath, "document", renderOptions.links),
+    resolveImage: (target) => imageTarget(target, currentPath, renderOptions.links)
+  });
+  const parsed = parseMarkdown(prepared.markdown, currentPath);
   const context = createContext(currentPath, parsed.references, parsed.footnotes, renderOptions.links);
   const state = createRenderState();
   const blocks = parsed.nodes.map((node) => renderBlocks([node], context, {}, state, renderOptions));
-  const html = blocks.join("\n") + renderFootnotes(context, state, renderOptions);
+  const html = compat.restore(blocks.join("\n") + renderFootnotes(context, state, renderOptions), prepared);
   // 只提升开篇一级标题，并记录本次输出中的确切边界，完整 HTML 合同保持不变。
   const hasTitle = parsed.nodes[0]?.type === "heading" && parsed.nodes[0].level === 1;
   const opening = parsed.nodes[hasTitle ? 1 : 0];
+  const openingText = opening?.type === "paragraph" ? stripMarkdown(opening.lines.join("\n")) : "";
   const presentation = {
     titleHtml: hasTitle ? blocks[0] : "",
     titleText: hasTitle ? state.headings[0].title : "",
     bodyOffset: hasTitle ? blocks[0].length + (blocks.length > 1 ? 1 : 0) : 0,
-    openingParagraph: opening?.type === "paragraph" ? stripMarkdown(opening.lines.join("\n")) : ""
+    // HTML 块占位符不能作为自动摘要，否则会把内部标记写进描述。
+    openingParagraph: /^DOCSKITCOMPAT[A-Za-z0-9]+END$/.test(openingText.trim()) ? "" : openingText
   };
-  return { html, headings: state.headings, presentation };
+  return { html, headings: state.headings, presentation, compatibility: prepared.warnings };
 }
 
 module.exports = {

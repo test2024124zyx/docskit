@@ -441,6 +441,29 @@ body[data-theme="dark"] .swatch--ink { color: #fff; }
 .markdown-body .footnotes > ol { margin: 0; padding-left: 25px; }
 .markdown-body .footnotes li { margin: 8px 0; padding-left: 4px; font-size: 14px; line-height: 1.7; }
 .markdown-body .footnotes li p { margin-bottom: 8px; font-size: inherit; }
+/* 外部 Markdown 兼容：详情块、键盘按键、高亮、定义列表和清洗后的原生 HTML。 */
+.markdown-body .markdown-details { margin: 22px 0; padding: 0 16px; background: var(--surface-soft); border: 1px solid var(--border); border-radius: var(--radius-sm); }
+.markdown-body .markdown-details > summary { padding: 10px 0; color: var(--text); font-weight: 600; cursor: pointer; }
+.markdown-body .markdown-details[open] > summary { margin-bottom: 4px; border-bottom: 1px solid var(--border); }
+.markdown-body .markdown-details > :not(summary) { margin-top: 12px; }
+.markdown-body .markdown-details > :last-child { margin-bottom: 14px; }
+.markdown-body kbd { padding: 1px 5px; color: var(--text); font-family: var(--font-code); font-size: .85em; background: var(--surface-soft); border: 1px solid var(--border-strong); border-bottom-width: 2px; border-radius: 4px; }
+.markdown-body mark { padding: 0 2px; color: inherit; background: color-mix(in srgb, var(--yellow) 32%, transparent); border-radius: 2px; }
+.markdown-body dl { margin: 18px 0 22px; }
+.markdown-body dt { color: var(--text); font-weight: 600; }
+.markdown-body dd { margin: 4px 0 12px 20px; color: var(--text-soft); }
+.markdown-body .markdown-html { min-width: 0; max-width: 100%; overflow-x: auto; }
+.markdown-body .markdown-html > :first-child { margin-top: 0; }
+.markdown-body .markdown-html > :last-child { margin-bottom: 0; }
+.markdown-body .markdown-html img, .markdown-body .markdown-html video { max-width: 100%; height: auto; border-radius: 6px; }
+.markdown-body .markdown-html table { width: 100%; margin: 18px 0; font-size: 14px; border-collapse: collapse; }
+.markdown-body .markdown-html th, .markdown-body .markdown-html td { padding: 8px 10px; text-align: left; border: 1px solid var(--border); }
+.markdown-body .markdown-html th { color: var(--text); font-weight: 600; background: var(--surface-soft); }
+.markdown-body .markdown-html details { margin: 16px 0; padding: 0 14px; border: 1px solid var(--border); border-radius: var(--radius-sm); }
+.markdown-body .markdown-html summary { padding: 8px 0; font-weight: 600; cursor: pointer; }
+.markdown-body .markdown-html [align="center"] { text-align: center; }
+.markdown-body .markdown-html [align="right"] { text-align: right; }
+.markdown-body .markdown-compat-inline { padding: 1px 5px; color: var(--coral); font-family: var(--font-code); font-size: .85em; background: color-mix(in srgb, var(--coral) 8%, transparent); border-bottom: 1px dashed var(--coral); border-radius: 3px; }
 .markdown-body .footnote-backref { margin-left: 8px; font-size: 12px; text-decoration: none; }
 .markdown-body > code, .markdown-body p code, .markdown-body li code, .markdown-body td code { padding: 2px 5px; color: var(--accent-dark); font-family: var(--font-code); font-size: .88em; background: var(--accent-pale); border-radius: 4px; }
 .markdown-body pre code { padding: 0; color: inherit; font-family: inherit; font-size: inherit; background: transparent; border-radius: 0; }
@@ -1016,6 +1039,9 @@ mark.find-highlight.is-current { background: var(--yellow); }
   .api-reference .swagger-ui .opblock { break-inside: avoid; }
   .api-reference .swagger-ui .highlight-code, .api-reference .swagger-ui .microlight { overflow: visible !important; white-space: pre-wrap !important; }
   .markdown-table-wrap { overflow: visible !important; }
+  .markdown-html, .markdown-html details { overflow: visible !important; }
+  .markdown-details > :not(summary), .markdown-html details > :not(summary) { display: block !important; }
+  .markdown-details > summary, .markdown-html summary { list-style: none; }
   table, img, video, figure, blockquote { break-inside: avoid; }
   .markdown-body table { min-width: 0 !important; }
 }
