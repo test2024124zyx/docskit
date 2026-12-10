@@ -66,7 +66,7 @@ icon: settings
     }
   },
   "topbar": {
-    "version": "v1.3.1",
+    "version": "v1.3.2",
     "search": true,
     "themeToggle": true,
     "llmTools": true,
@@ -185,7 +185,7 @@ icon: settings
 ```json
 {
   "topbar": {
-    "version": "v1.3.1",
+    "version": "v1.3.2",
     "search": true,
     "themeToggle": true,
     "llmTools": true,
