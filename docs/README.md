@@ -24,6 +24,7 @@ DocsKit 是一个由 Markdown 文件夹驱动的轻量文档站点。它会递�
 - 首页和文档页支持服务端初始渲染，站点 SEO 可被搜索引擎直接读取。
 - 文档索引按需构建并缓存在内存中，文件变化后下一次请求自动失效重建。
 - 支持浅色/深色主题和移动端导航抽屉。
+- 支持设置面板调整阅读偏好，并从 GitHub 标签检查新版本。
 - 不主动刷新页面；修改文档、目录结构或配置后，刷新浏览器即可看到最新结果。
 
 ## 快速开始
@@ -108,7 +109,7 @@ npm run build -- --docs ./my-docs --out ./dist --base /docs/ --site-url https://
 
 `--docs` 指定 Markdown 目录，`--config` 指定配置文件，`--out` 指定输出目录，`--base` 指定站点部署基路径，`--site-url` 指定用于 SEO、robots 和 sitemap 的站点根地址。`--base` 需要以 `/` 开头，例如部署在域名根目录使用 `/`，部署在 `https://mymyjd.com/docs/` 使用 `/docs/`。配置 `site.url` 后会默认使用其中的域名和部署路径，命令行及环境变量可以覆盖；未配置站点地址时使用相对页面地址。
 
-静态产物中的 `_headers` 需要托管平台支持。Nginx 等部署方式应显式设置对应响应头，包括 API 调试所需的 `connect-src` 和 SVG 的安全策略。允许的 API 来源来自公开 OpenAPI 合同中的 `servers`；外部 API 同时需要允许本站的 CORS 请求。
+静态产物中的 `_headers` 需要托管平台支持。Nginx 等部署方式应显式设置对应响应头，包括 API 调试所需的 `connect-src`、版本检查所需的 `https://api.github.com` 和 SVG 的安全策略。允许的 API 来源来自公开 OpenAPI 合同中的 `servers`；外部 API 同时需要允许本站的 CORS 请求。
 
 ## 配置
 

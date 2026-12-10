@@ -335,7 +335,7 @@ body[data-theme="dark"] .swatch--ink { color: #fff; }
   .topbar { padding: 0 14px; }
   .topbar__left, .topbar__right { gap: 8px; }
   .mobile-menu-button { display: grid; }
-  .brand-divider, .brand-context, .version-select { display: none; }
+  .brand-divider, .brand-context { display: none; }
   .icon-button { width: 44px; height: 44px; }
   .search-trigger { min-width: 44px; width: 44px; height: 44px; padding: 0; justify-content: center; border: 0; background: transparent; }
   .search-trigger span, .search-trigger kbd { display: none; }
@@ -372,7 +372,6 @@ body[data-theme="dark"] .swatch--ink { color: #fff; }
 /* 配置驱动的导航与 Markdown 阅读层，共用字体、间距和状态令牌。 */
 .topbar-link--configured { gap: 6px; white-space: nowrap; }
 .topbar-link__icon { width: 14px; height: 14px; }
-.version-select__icon { width: 14px; height: 14px; }
 .search-trigger__icon { width: 15px; height: 15px; }
 .side-nav__group--dynamic { margin-top: 13px; }
 .side-nav__heading { gap: 8px; }
@@ -496,6 +495,18 @@ body.code-wrap .markdown-code__line { min-width: 0; white-space: pre-wrap; overf
 .reading-panel__font-value { min-width: 20px; color: var(--text-soft); font-family: var(--font-code); font-size: 12px; text-align: center; }
 .reading-panel__toggle { cursor: pointer; }
 .reading-panel__toggle input { width: 16px; height: 16px; accent-color: var(--accent); }
+/* 设置面板中的版本信息与 GitHub 更新检查。 */
+.reading-panel__version { display: grid; gap: 8px; justify-content: stretch; }
+.reading-panel__version-row { display: flex; align-items: center; justify-content: space-between; gap: 10px; }
+.reading-panel__version-current { color: var(--text-soft); font-family: var(--font-code); font-size: 12px; }
+.reading-panel__version-check { height: 30px; padding: 0 10px; color: var(--text-soft); font-size: 12px; background: var(--surface-soft); border: 1px solid var(--border); border-radius: 4px; cursor: pointer; transition: color var(--motion-fast), border-color var(--motion-fast); }
+.reading-panel__version-check:hover { color: var(--accent-dark); border-color: var(--accent); }
+.reading-panel__version-check:disabled { opacity: .5; cursor: default; }
+.reading-panel__version-status { margin: 0; color: var(--text-muted); font-size: 11px; line-height: 1.6; }
+.reading-panel__version-status.is-update, .reading-panel__version-status.is-success { color: var(--accent-dark); }
+.reading-panel__version-status.is-error { color: var(--coral); }
+.reading-panel__version-link { color: var(--accent-dark); font-size: 11px; text-decoration: underline; text-underline-offset: 2px; }
+.reading-panel__version-link[hidden] { display: none; }
 /* 收藏与最近浏览面板。 */
 .page-action.is-active { color: var(--accent-dark); background: var(--accent-pale); border-color: var(--accent); }
 .library-panel { position: fixed; z-index: 60; top: calc(var(--topbar-height) + 8px); right: 20px; display: flex; flex-direction: column; width: min(320px, calc(100vw - 24px)); max-height: min(70vh, 520px); padding: 14px; background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius-md); box-shadow: var(--shadow); }
@@ -694,7 +705,6 @@ mark.find-highlight.is-current { background: var(--yellow); }
 .toast--error svg { color: var(--coral); }
 
 /* 阅读工具统一使用站点色彩，桌面及移动端共用导航数据。 */
-.version-select { cursor: default; }
 .mobile-topbar-trigger, .mobile-toc { display: none; }
 .mobile-topbar-links { position: absolute; top: calc(100% + 8px); right: 14px; display: grid; gap: 4px; min-width: 190px; max-width: calc(100vw - 28px); max-height: calc(100dvh - var(--topbar-height) - 30px); overflow-y: auto; padding: 8px; background: var(--surface); border: 1px solid var(--border); border-radius: 8px; box-shadow: var(--shadow); }
 .mobile-topbar-link { display: flex; align-items: center; gap: 10px; min-height: 40px; padding: 8px 12px; border-radius: 4px; color: var(--text-soft); }

@@ -7,6 +7,7 @@ const test = require("node:test");
 const { JSDOM } = require("jsdom");
 
 const source = fs.readFileSync(path.join(__dirname, "..", "client-reading.js"), "utf8");
+const delay = (time = 10) => new Promise((resolve) => setTimeout(resolve, time));
 
 function mount() {
   const dom = new JSDOM("<!doctype html><html><body></body></html>", { url: "https://docs.test/", runScripts: "outside-only" });
@@ -42,7 +43,7 @@ test("字号限制在允许范围内并持久化，代码换行可切换", () =>
   } finally { dom.window.close(); }
 });
 
-test("阅读设置面板切换主题、字号与代码换行", () => {
+test("设置面板切换主题、字号与代码换行", () => {
   const dom = mount();
   try {
     const { window } = dom;
@@ -73,5 +74,76 @@ test("阅读设置面板切换主题、字号与代码换行", () => {
     assert.equal(window.document.body.classList.contains("code-wrap"), true);
     panel.querySelector(".reading-panel__close").click();
     assert.equal(panel.hidden, true);
+  } finally { dom.window.close(); }
+});
+
+test("设置面板显示版本并可从 GitHub 检查更新", async () => {
+  const dom = mount();
+  try {
+    const { window } = dom;
+    const actions = window.document.createElement("div");
+    window.document.body.append(actions);
+    const requested = [];
+    window.fetch = async (url) => {
+      requested.push(String(url));
+      return { ok: true, status: 200, json: async () => [{ name: "v1.2.1" }, { name: "v1.3.0" }] };
+    };
+    window.DocsKitReading.renderTopbar(actions, {
+      version: "v1.3.0",
+      repository: { owner: "test2024124zyx", repo: "docskit" }
+    });
+    actions.querySelector('[data-action="open-reading-settings"]').click();
+    const panel = window.document.querySelector(".reading-panel");
+    assert.equal(panel.getAttribute("aria-label"), "设置");
+    assert.equal(panel.querySelector(".reading-panel__version-current").textContent, "v1.3.0");
+    const check = panel.querySelector(".reading-panel__version-check");
+    const status = panel.querySelector(".reading-panel__version-status");
+    const link = panel.querySelector(".reading-panel__version-link");
+    assert.equal(check.disabled, false);
+
+    check.click();
+    await delay();
+    assert.match(status.textContent, /已是最新版本/);
+    assert.match(requested[0], /api\.github\.com\/repos\/test2024124zyx\/docskit\/tags/);
+    assert.equal(link.hidden, false);
+    assert.match(link.href, /github\.com\/test2024124zyx\/docskit\/tags$/);
+
+    window.fetch = async () => ({ ok: true, status: 200, json: async () => [{ name: "v1.2.1" }, { name: "v1.4.0" }] });
+    check.click();
+    await delay();
+    assert.match(status.textContent, /发现新版本 v1\.4\.0/);
+    assert.equal(status.classList.contains("is-update"), true);
+
+    window.fetch = async () => ({ ok: false, status: 403, json: async () => ({}) });
+    check.click();
+    await delay();
+    assert.match(status.textContent, /过于频繁/);
+    assert.equal(status.classList.contains("is-error"), true);
+  } finally { dom.window.close(); }
+});
+
+test("未配置 GitHub 仓库时保留版本展示并禁用检查", () => {
+  const dom = mount();
+  try {
+    const { window } = dom;
+    const actions = window.document.createElement("div");
+    window.document.body.append(actions);
+    window.DocsKitReading.renderTopbar(actions, { version: "v1.0.0" });
+    actions.querySelector('[data-action="open-reading-settings"]').click();
+    const panel = window.document.querySelector(".reading-panel");
+    assert.equal(panel.querySelector(".reading-panel__version-current").textContent, "v1.0.0");
+    assert.equal(panel.querySelector(".reading-panel__version-check").disabled, true);
+    assert.match(panel.querySelector(".reading-panel__version-status").textContent, /未配置 GitHub 仓库/);
+  } finally { dom.window.close(); }
+});
+
+test("版本号按语义版本比较并支持预发布", () => {
+  const dom = mount();
+  try {
+    const reading = dom.window.DocsKitReading;
+    assert.equal(reading.compareVersions(reading.parseVersion("v1.10.0"), reading.parseVersion("v1.9.9")), 1);
+    assert.equal(reading.compareVersions(reading.parseVersion("1.0.0"), reading.parseVersion("1.0.0-rc.1")), 1);
+    assert.equal(reading.compareVersions(reading.parseVersion("1.0.0-rc.1"), reading.parseVersion("1.0.0-rc.2")), -1);
+    assert.equal(reading.parseVersion("dev"), null);
   } finally { dom.window.close(); }
 });

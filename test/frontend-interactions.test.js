@@ -35,7 +35,7 @@ async function mount({ response, width = 1200, site = {}, health, api, mermaid }
         : { results: [{ path: "guide/api.md", title: "接口", snippet: "认证接口" }] };
     return { ok: true, status: 200, json: async () => payload };
   };
-  for (const file of ["search-core.js", "code-block-core.js", "client-search.js", "client-navigation.js", "document-view.js", "client-annotation.js", "script.js"]) {
+  for (const file of ["search-core.js", "code-block-core.js", "client-search.js", "client-navigation.js", "document-view.js", "client-annotation.js", "client-reading.js", "script.js"]) {
     if (fs.existsSync(path.join(root, file))) vm.runInContext(fs.readFileSync(path.join(root, file), "utf8"), dom.getInternalVMContext(), { filename: pathToFileURL(path.join(root, file)).href });
   }
   for (let attempt = 0; attempt < 30 && !window.document.querySelector("#doc-page"); attempt += 1) await delay();
@@ -138,8 +138,11 @@ test("阅读入口复用导航标题并提供前后篇、章节链接和移动�
   const mounted = await mount({ width: 600 });
   try {
     const { document, window } = mounted;
-    assert.equal(document.querySelector(".version-select").tagName, "SPAN");
-    assert.equal(document.querySelector(".version-select svg"), null);
+    assert.equal(document.querySelector(".version-select"), null);
+    document.querySelector('[data-action="open-reading-settings"]').click();
+    const settingsPanel = document.querySelector(".reading-panel");
+    assert.match(settingsPanel.textContent, /v1/);
+    settingsPanel.querySelector(".reading-panel__close").click();
     assert.equal(document.querySelector('#breadcrumb [data-doc-path="guide/intro.md"]').textContent, "指南");
     assert.equal(document.querySelector('.doc-pagination [rel="next"]').dataset.docPath, "guide/api.md");
     assert.ok(document.querySelector(".mobile-toc .toc__link"));

@@ -161,7 +161,7 @@ icon: settings
 
 | 字段 | 类型 | 默认值 | 说明 |
 | --- | --- | --- | --- |
-| `topbar.version` | string | `""` | 版本号，显示在顶部右侧 |
+| `topbar.version` | string | `""` | 版本号，显示在设置面板，并可从 GitHub 标签检查更新 |
 | `topbar.search` | boolean | `true` | 是否显示搜索按钮 |
 | `topbar.themeToggle` | boolean | `true` | 是否显示主题切换按钮 |
 | `topbar.links` | array | `[]` | 顶部导航链接列表 |

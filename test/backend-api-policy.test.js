@@ -95,7 +95,7 @@ test("非法协议、凭据、未约束变量和头注入在发布之前被拒�
 
 test("完整安全策略只扩展 connect-src 并始终保留其他限制", () => {
   const policy = contentSecurityPolicy(["https://api.example.org"]);
-  assert.match(policy, /connect-src 'self' https:\/\/api.example.org$/);
+  assert.match(policy, /connect-src 'self' https:\/\/api\.example\.org https:\/\/api\.github\.com$/);
   assert.match(policy, /script-src 'self';/);
   assert.match(policy, /frame-ancestors 'self';/);
   assert.equal(contentSecurityPolicy(), contentSecurityPolicy([]));
@@ -111,6 +111,6 @@ test("普通文档首屏也允许稍后 SPA 导航到接口页，不从 Host 扩
     getDocumentIndex: async () => ({ documents })
   });
   assert.equal(response.statusCode, 200);
-  assert.match(response.headers["Content-Security-Policy"], /connect-src 'self' https:\/\/api.example.org$/);
+  assert.match(response.headers["Content-Security-Policy"], /connect-src 'self' https:\/\/api\.example\.org https:\/\/api\.github\.com$/);
   assert.doesNotMatch(response.headers["Content-Security-Policy"], /attacker/);
 });

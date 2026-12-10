@@ -90,6 +90,9 @@ async function mountFrontend({ config, tree, documents, defaultPath, documentDat
   replaceGlobal("navigator", window.navigator, previous);
   replaceGlobal("IntersectionObserver", window.IntersectionObserver, previous);
   replaceGlobal("fetch", fetchStub, previous);
+  // 设置入口由独立模块提供；每个窗口重新加载，避免面板状态跨测试泄漏。
+  delete require.cache[require.resolve("../client-reading")];
+  window.DocsKitReading = require("../client-reading");
   delete require.cache[require.resolve(SCRIPT_PATH)];
   require(SCRIPT_PATH);
   await waitFor(() => window.document.querySelector("#doc-content .doc-section"));
@@ -101,6 +104,7 @@ async function mountFrontend({ config, tree, documents, defaultPath, documentDat
     requests,
     cleanup() {
       delete require.cache[require.resolve(SCRIPT_PATH)];
+      delete require.cache[require.resolve("../client-reading")];
       dom.window.close();
       Object.entries(previous).forEach(([name, state]) => {
         if (state.exists) global[name] = state.value;
@@ -588,8 +592,13 @@ test("前端覆盖空目录、加载失败、目录锚点和键盘搜索状态",
     assert.equal(tocLink.classList.contains("is-active"), true);
     rich.window.__intersectionObservers[0].callback([{ isIntersecting: true, intersectionRatio: 0.9, target: section }]);
     assert.equal(tocLink.classList.contains("is-active"), true);
-    assert.equal(rich.document.querySelector(".version-select").tagName, "SPAN");
-    assert.equal(rich.document.querySelector(".version-select").textContent, "v1.0.0");
+    assert.equal(rich.document.querySelector(".version-select"), null);
+    rich.document.querySelector('[data-action="open-reading-settings"]').click();
+    const settingsPanel = rich.document.querySelector(".reading-panel");
+    assert.equal(settingsPanel.hidden, false);
+    assert.match(settingsPanel.textContent, /v1\.0\.0/);
+    settingsPanel.querySelector(".reading-panel__close").click();
+    assert.equal(settingsPanel.hidden, true);
 
     const searchInput = rich.document.querySelector("#search-input");
     rich.document.querySelector('[data-action="open-search"]').click();

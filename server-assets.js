@@ -90,7 +90,9 @@ function isPublicAssetPath(relativePath) {
 }
 
 function contentSecurityPolicy(connectSources = []) {
-  return `default-src 'self'; base-uri 'self'; form-action 'self'; frame-ancestors 'self'; img-src 'self' https: data: blob:; media-src 'self' https: blob:; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src 'self' https://fonts.gstatic.com data:; script-src 'self'; connect-src 'self'${connectSources.length ? ` ${connectSources.join(" ")}` : ""}`;
+  // 设置面板的版本检查需要访问 GitHub API；固定加入并去重，其他来源仍由合同白名单决定。
+  const sources = [...new Set(["'self'", ...connectSources, "https://api.github.com"])];
+  return `default-src 'self'; base-uri 'self'; form-action 'self'; frame-ancestors 'self'; img-src 'self' https: data: blob:; media-src 'self' https: blob:; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src 'self' https://fonts.gstatic.com data:; script-src 'self'; connect-src ${sources.join(" ")}`;
 }
 
 function responseHeaders(headers = {}) {

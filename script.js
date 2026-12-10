@@ -590,21 +590,35 @@
     container.appendChild(anchor);
   }
 
+  function githubRepository(links) {
+    // 从顶部 GitHub 链接解析仓库，供设置面板检查新版本。
+    for (const link of Array.isArray(links) ? links : []) {
+      if (!link || typeof link.href !== "string") continue;
+      try {
+        const url = new URL(link.href);
+        if (url.hostname.toLowerCase() !== "github.com") continue;
+        const [owner, repo] = url.pathname.replace(/^\/+|\/+$/g, "").split("/");
+        if (owner && repo) return { owner, repo: repo.replace(/\.git$/i, "") };
+      } catch { /* 非绝对链接不作为仓库地址 */ }
+    }
+    return null;
+  }
+
+  function readingOptions() {
+    return {
+      version: state.config?.topbar?.version || "",
+      repository: githubRepository(state.config?.topbar?.links)
+    };
+  }
+
   function renderTopbar() {
     const topbar = state.config.topbar || {};
     const actions = $("#topbar-actions");
     actions.innerHTML = "";
-    if (topbar.version) {
-      const version = document.createElement("span");
-      version.className = "version-select topbar-control";
-      version.setAttribute("aria-label", `当前版本 ${topbar.version}`);
-      version.textContent = topbar.version;
-      actions.appendChild(version);
-    }
     const links = (Array.isArray(topbar.links) ? topbar.links : []).filter((link) => link && typeof link === "object");
     links.forEach((link) => appendTopbarLink(actions, link));
     window.DocsKitLibrary?.renderTopbar?.(actions);
-    window.DocsKitReading?.renderTopbar?.(actions);
+    window.DocsKitReading?.renderTopbar?.(actions, readingOptions());
     if (topbar.themeToggle !== false) {
       const theme = document.createElement("button");
       theme.className = "theme-button icon-button";
@@ -1027,7 +1041,7 @@ pre code { padding: 0; color: inherit; font: inherit; background: transparent; }
 
   (async function bootstrap() {
     initializeTheme();
-    window.DocsKitReading?.init?.();
+    window.DocsKitReading?.init?.(readingOptions());
     try {
       let payload;
       const staticDataElement = document.getElementById("docskit-static-data");
