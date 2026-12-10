@@ -50,7 +50,7 @@
     "themeColor": "#3370ff"
   },
   "topbar": {
-    "version": "v1.3.0",
+    "version": "v1.3.1",
     "links": [
       {
         "label": "开始使用",
