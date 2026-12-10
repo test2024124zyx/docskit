@@ -252,7 +252,7 @@ SEO 图片为空时会退回 `site.logo`。文档页的摘要优先级为 `front
 | `path` | 站内 Markdown 相对路径，例如 `guides/writing.md`。 |
 | `doc` | `path` 的兼容别名；存在 `path` 时以 `path` 为准。 |
 | `href` | 外部 URL；没有 `path`/`doc` 时使用。 |
-| `icon` | 102 个内置图标之一。 |
+| `icon` | 113 个内置图标之一。 |
 | `external` | 为 `true` 时按外链打开；HTTP(S) 地址也会自动识别为外链。 |
 
 ```json
@@ -368,16 +368,16 @@ SEO 图片为空时会退回 `site.logo`。文档页的摘要优先级为 `front
 
 ### 内置图标清单
 
-当前共有 102 个内置图标。`site` 顶部链接、`sidebar` 图标映射、`defaultFileIcon`、`defaultFolderIcon` 和 front matter `icon` 均可以使用这些名称。
+当前共有 113 个内置图标。`site` 顶部链接、`sidebar` 图标映射、`defaultFileIcon`、`defaultFolderIcon` 和 front matter `icon` 均可以使用这些名称。
 
 | 分类 | 图标名称 |
 | --- | --- |
-| 文档与目录 | `file-text`、`file`、`file-plus`、`file-code`、`file-markdown`、`file-check`、`file-cog`、`file-search`、`file-heart`、`file-warning`、`file-lock`、`folder`、`folder-open`、`folder-plus`、`folder-tree`、`folder-cog`、`folder-search`、`folder-check`、`folder-git-2`、`folder-heart`、`folder-key`、`home`、`bookmark`、`archive`、`package`、`rocket`、`blocks`、`layout-dashboard`、`list`、`table` |
+| 文档与目录 | `file-text`、`file`、`file-plus`、`file-code`、`file-down`、`file-markdown`、`file-check`、`file-cog`、`file-search`、`file-heart`、`file-warning`、`file-lock`、`folder`、`folder-open`、`folder-plus`、`folder-tree`、`folder-cog`、`folder-search`、`folder-check`、`folder-git-2`、`folder-heart`、`folder-key`、`home`、`bookmark`、`archive`、`package`、`rocket`、`blocks`、`layout-dashboard`、`list`、`table` |
 | 开发与配置 | `book-open`、`code-2`、`terminal`、`braces`、`layers`、`network`、`workflow`、`component`、`brackets`、`binary`、`cpu`、`wrench`、`tool-case`、`settings`、`database`、`server`、`cloud`、`box`、`sliders-horizontal`、`filter`、`search` |
-| 内容与产品 | `mouse-pointer-2`、`pencil-line`、`zap`、`monitor`、`smartphone`、`map`、`megaphone`、`pin`、`history`、`circle-help`、`bookmark-check`、`book-marked`、`newspaper`、`scroll-text`、`notebook-tabs`、`text`、`graduation-cap`、`palette`、`sparkles`、`flag` |
-| 通信与链接 | `github`、`globe-2`、`link`、`download`、`mail`、`message-circle`、`bell`、`user`、`users`、`calendar`、`clock`、`upload` |
+| 内容与产品 | `mouse-pointer-2`、`pencil-line`、`sticky-note`、`zap`、`monitor`、`smartphone`、`map`、`megaphone`、`pin`、`history`、`circle-help`、`bookmark-check`、`book-marked`、`newspaper`、`scroll-text`、`notebook-tabs`、`text`、`graduation-cap`、`palette`、`sparkles`、`flag` |
+| 通信与链接 | `github`、`globe-2`、`link`、`download`、`printer`、`mail`、`message-circle`、`bell`、`user`、`users`、`calendar`、`clock`、`upload` |
 | 状态与媒体 | `check`、`check-circle`、`x-circle`、`info`、`alert-triangle`、`shield-check`、`lock`、`eye`、`star`、`heart`、`tag`、`image`、`copy` |
-| 界面操作 | `sun`、`moon`、`chevron-down`、`chevron-right`、`arrow-right`、`external-link` |
+| 界面操作 | `sun`、`moon`、`chevron-down`、`chevron-left`、`chevron-right`、`arrow-right`、`external-link`、`maximize`、`x`、`zoom-in`、`zoom-out`、`rotate-cw`、`rotate-ccw`、`fit-screen` |
 
 ## 图标策略
 
