@@ -35,7 +35,7 @@ const { exportMarkdown, renderLlms } = require("./server-exports");
 const PROJECT_TEMPLATE_PATH = path.join(ROOT_DIR, "index.html");
 const BUILD_MARKER_NAME = ".docskit-build.json";
 const BUILD_MARKER = { generator: "docskit", format: 1 };
-const CLIENT_FILES = ["script.js", "theme-init.js", "styles.css", "search-core.js", "code-block-core.js", "client-search.js", "client-navigation.js", "document-view.js", "client-reading.js", "client-library.js", "client-llm-tools.js", "client-viewer.js", "client-annotation.js", "client-find.js", "client-api.js", "client-api-renderer.js", "client-api-snippets.js", "client-api-headers.js", "client-api-view.js", "client-api-operations.js"];
+const CLIENT_FILES = ["script.js", "theme-init.js", "css/base.css", "css/layout.css", "css/markdown.css", "css/reader.css", "css/api.css", "css/overrides.css", "css/print.css", "search-core.js", "code-block-core.js", "client-search.js", "client-navigation.js", "document-view.js", "client-reading.js", "client-library.js", "client-llm-tools.js", "client-viewer.js", "client-annotation.js", "client-find.js", "client-api.js", "client-api-renderer.js", "client-api-snippets.js", "client-api-headers.js", "client-api-view.js", "client-api-operations.js"];
 const REVALIDATED_RESOURCES = [...CLIENT_FILES, ...assets.SWAGGER_UI_FILES.filter((file) => /\.(js|css)$/.test(file)).map((file) => `vendor/${file}`), "vendor/api-renderer.js", "vendor/mermaid.min.js", "vendor/highlight.min.js", "vendor/katex/katex.min.css"];
 const STATIC_HEADERS = [
   "/*",
@@ -190,7 +190,8 @@ function sitePageUrl(siteUrl, pagePath) {
 
 function rewriteTemplate(template, base) {
   return template
-    .replace(/href="styles\.css"/i, `href="${publicPath(base, "styles.css")}"`)
+    // 模块化样式按固定顺序部署到站点基路径下，顺序与运行时层叠一致。
+    .replace(/href="(css\/[a-z]+\.css)"/gi, (_, name) => `href="${publicPath(base, name)}"`)
     .replace(/href="\/vendor\/katex\/katex\.min\.css"/i, `href="${publicPath(base, "vendor/katex/katex.min.css")}"`)
     .replace(/src="((?:script|theme-init|search-core|client-search|client-navigation|document-view|client-api(?:-renderer|-snippets|-view)?)\.js)"/gi, (_, name) => `src="${publicPath(base, name)}"`)
     .replace(/(<a\s+class="brand"\s+href=")[^"]*"/i, `$1${publicPath(base, "")}"`);
@@ -203,7 +204,10 @@ async function writeText(filePath, content) {
 
 async function copyProjectRuntime(outputDir) {
   for (const fileName of CLIENT_FILES) {
-    await fsp.copyFile(path.join(ROOT_DIR, fileName), path.join(outputDir, fileName));
+    const targetPath = path.join(outputDir, fileName);
+    // 样式已按模块放入 css/ 子目录，复制前需要创建对应目录。
+    await fsp.mkdir(path.dirname(targetPath), { recursive: true });
+    await fsp.copyFile(path.join(ROOT_DIR, fileName), targetPath);
   }
   const mermaidSource = path.join(ROOT_DIR, "node_modules", "mermaid", "dist", "mermaid.min.js");
   const katexSource = path.join(ROOT_DIR, "node_modules", "katex", "dist");

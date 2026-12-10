@@ -1,0 +1,72 @@
+/* 打印与导出 PDF：通过打印主题变量统一为白底黑字，隐藏导航和交互控件。
+   打印块必须最后加载：它依赖同特异度、后定义的顺序覆盖屏幕规则。 */
+@media print {
+  @page { margin: 16mm 14mm; }
+  /* 打印主题覆盖浅色与深色两套变量；颜色类覆盖由变量统一完成。 */
+  body, body[data-theme="dark"] {
+    --bg: #fff;
+    --surface: #fff;
+    --surface-soft: #f3f4f6;
+    --surface-hover: #f3f4f6;
+    --border: #ddd;
+    --border-strong: #ccc;
+    --text: #000;
+    --text-soft: #333;
+    --text-muted: #444;
+    --accent: #000;
+    --accent-dark: #000;
+    --accent-soft: #f3f4f6;
+    --accent-pale: #fff;
+    --action-bg: #000;
+    --action-foreground: #fff;
+    --code-bg: #fff;
+    --code-border: #ddd;
+    --code-text: #111;
+    --code-muted: #333;
+    --yellow: #ccc;
+    --shadow: none;
+  }
+  html, body { background: #fff; color: #000; }
+  body { font-size: 12pt; }
+  h1 { max-width: none; }
+  .topbar, .sidebar, .toc, .mobile-toc, .mobile-overlay, .page-toolbar, .site-status,
+  .doc-footer, .doc-pagination, .search-modal, .search-modal.is-open, .toast-region, .skip-link,
+  .api-toolbar-host, .api-history-overlay, .api-history-drawer, .api-result-card { display: none; }
+  .workspace { display: block; padding-top: 0; }
+  .main-content { display: block; }
+  .content-wrap, .content-wrap:has(.api-reference) { max-width: none; margin: 0; padding: 0; }
+  .api-reference { margin: 24px 0 0; padding: 0; background: #fff; border: 0; box-shadow: none; }
+  .doc-header { border-bottom: 0; padding-bottom: 10px; margin-bottom: 16px; }
+  h1, h2, h3, h4, h5, h6 { break-after: avoid; }
+  .markdown-body, .markdown-body p, .markdown-body li, .markdown-body blockquote,
+  .markdown-body td, .markdown-body th, .markdown-body :is(h1, h2, h3, h4, h5, h6) { max-width: none; }
+  a[href^="http"]::after { content: " (" attr(href) ")"; color: #555; font-size: 90%; word-break: break-all; }
+  .code-block { background: var(--code-bg); border: 1px solid var(--code-border); break-inside: avoid; }
+  .markdown-code__pre { display: block; overflow: visible; }
+  /* 第三条覆盖 API 请求示例的强制预格式化规则，保证纸张宽度内自动换行。 */
+  .markdown-code .markdown-code__content, body.code-wrap .markdown-code__content,
+  .markdown-code .markdown-code__content.markdown-code__scroll { white-space: pre-wrap; overflow-wrap: anywhere; }
+  .markdown-code .markdown-code__content .markdown-code__line { min-width: 0; white-space: pre-wrap; }
+  .markdown-code__pre--line-numbers .markdown-code__line::before { color: #777; border-color: var(--code-border); }
+  .code-header { background: var(--surface-soft); }
+  .markdown-code__content [class*="hljs-"] { color: #222; background: transparent; font-style: normal; font-weight: normal; }
+  .copy-button, .heading-copy, .page-action, .api-history-summary-action,
+  .api-request-url-action, .try-out, .execute, .opblock-control-arrow,
+  .view-line-link.copy-to-clipboard, .download-contents,
+  .media-lightbox, .code-viewer-actions, .find-bar,
+  .annotation-toolbar, .annotation-editor, .annotation-panel { display: none; }
+  mark.find-highlight, mark.find-highlight.is-current,
+  mark.annotation-highlight, mark.annotation-highlight.is-current { background: transparent; color: inherit; }
+  mark.annotation-highlight, mark.annotation-highlight.is-current { border-bottom: 0; }
+  .api-reference .request-snippets, .api-reference .responses-wrapper, .api-reference .api-code-header { display: none; }
+  .api-reference .swagger-ui .opblock { break-inside: avoid; }
+  .api-reference .swagger-ui .highlight-code,
+  .api-reference .swagger-ui .highlight-code > .microlight { overflow: visible; }
+  .api-reference .swagger-ui .opblock pre.microlight { white-space: pre-wrap; }
+  .markdown-table-wrap { overflow: visible; }
+  .markdown-body .markdown-html, .markdown-body .markdown-html details { overflow: visible; }
+  .markdown-details > :not(summary), .markdown-html details > :not(summary) { display: block; }
+  .markdown-details > summary, .markdown-html summary { list-style: none; }
+  table, img, video, figure, blockquote { break-inside: avoid; }
+  .markdown-body table { min-width: 0; }
+}

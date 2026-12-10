@@ -124,7 +124,7 @@ test("静态 API 页面使用本地资源、完整合同、相同搜索字段和
   const headers = await fs.readFile(path.join(options.outDir, "_headers"), "utf8");
   assert.match(headers, /connect-src 'self' https:\/\/api\.example\.org https:\/\/api\.github\.com/);
   assert.match(headers, /\/reference\/assets\/\*\.svg/);
-  for (const resource of ["document-view.js", "client-reading.js", "client-library.js", "client-llm-tools.js", "client-viewer.js", "client-annotation.js", "client-find.js", "client-api.js", "client-api-renderer.js", "client-api-snippets.js", "client-api-headers.js", "client-api-view.js", "client-api-operations.js", "script.js", "code-block-core.js", "styles.css", "search-core.js", "vendor/api-renderer.js", "vendor/swagger-ui-bundle.js", "vendor/swagger-ui.css", "vendor/oauth2-redirect.js", "vendor/katex/katex.min.css"]) {
+  for (const resource of ["document-view.js", "client-reading.js", "client-library.js", "client-llm-tools.js", "client-viewer.js", "client-annotation.js", "client-find.js", "client-api.js", "client-api-renderer.js", "client-api-snippets.js", "client-api-headers.js", "client-api-view.js", "client-api-operations.js", "script.js", "code-block-core.js", "css/base.css", "css/layout.css", "css/markdown.css", "css/reader.css", "css/api.css", "css/overrides.css", "css/print.css", "search-core.js", "vendor/api-renderer.js", "vendor/swagger-ui-bundle.js", "vendor/swagger-ui.css", "vendor/oauth2-redirect.js", "vendor/katex/katex.min.css"]) {
     assert.ok(headers.includes(`/reference/${resource}\n  Cache-Control: no-cache, must-revalidate\n`));
   }
   assert.doesNotMatch(headers, /no-store|fonts\/.*Cache-Control/);

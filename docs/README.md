@@ -165,7 +165,14 @@ Markdown 中的相对链接会在站点内切换文档：
 ├── index.html            # 页面外壳
 ├── script.js             # 浏览器端导航与交互
 ├── server.js             # 文档扫描、渲染和 HTTP 服务
-├── styles.css            # 页面样式
+├── css/                  # 按加载顺序拆分的页面样式
+│   ├── base.css          # 设计令牌、全局重置与顶栏
+│   ├── layout.css        # 工作区、侧栏、目录与搜索
+│   ├── markdown.css      # 正文排版、表格与代码块
+│   ├── reader.css        # 阅读设置、批注、查看器与图表
+│   ├── api.css           # API 参考与 Swagger UI 覆盖
+│   ├── overrides.css     # 第三方适配与断点覆盖
+│   └── print.css         # 打印与导出 PDF
 └── package.json          # 启动脚本
 ```
 
@@ -192,7 +199,7 @@ Markdown 中的相对链接会在站点内切换文档：
 npm run dev
 ```
 
-开发服务不需要前端打包步骤。修改 `index.html`、`script.js` 或 `styles.css` 后刷新浏览器即可；修改 `docs/` 下的 Markdown 文档、目录结构或 `docs/docs.config.json` 后也只需刷新页面。发布静态站点时重新运行 `npm run build`，服务不会自动刷新页面，也不提供代码热重载。
+开发服务不需要前端打包步骤。修改 `index.html`、`script.js` 或 `css/` 下的样式后刷新浏览器即可；修改 `docs/` 下的 Markdown 文档、目录结构或 `docs/docs.config.json` 后也只需刷新页面。发布静态站点时重新运行 `npm run build`，服务不会自动刷新页面，也不提供代码热重载。
 
 服务首次访问文档接口时建立索引，后续请求复用内存中的索引。服务会监听文档目录的文件变化，将索引标记为过期，并在下一次接口请求时只重建一次；并发请求共享同一次重建。已有配置或索引的错误更新会保留上一份有效内容并提示重试；首次构建失败会明确报错。
 

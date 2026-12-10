@@ -18,7 +18,7 @@
   const PERCENT = 100;
   // 打开查看器时锁定页面滚动，关闭时解除。
   const BODY_LOCK_CLASS = "is-lightbox-open";
-  // 图表按视口适配时的默认留白，与 styles.css 中的查看器变量保持一致。
+  // 图表按视口适配时的默认留白，与 css/reader.css 中的查看器变量保持一致。
   const DEFAULT_VIEWER_EDGE_X = 48;
   const DEFAULT_VIEWER_EDGE_Y = 24;
   const DEFAULT_VIEWER_TOOLBAR_HEIGHT = 64;

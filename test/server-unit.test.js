@@ -6,6 +6,7 @@ const os = require("node:os");
 const path = require("node:path");
 const test = require("node:test");
 const { JSDOM } = require("jsdom");
+const { readStyles } = require("./helpers/styles");
 
 const { classifyAsset, isDownloadableAsset, mediaMimeType } = require("../media-types");
 const { assetMaxBytes, isPublicAssetPath, parseByteRange, vendorResourcePath, contentDisposition } = require("../server-assets");
@@ -417,7 +418,7 @@ test("Markdown AST 与代码高亮入口可独立复用", () => {
 });
 
 test("代码块布局不会拉伸行号栏并覆盖常见高亮 token", () => {
-  const styles = fs.readFileSync(path.join(PROJECT_DIR, "styles.css"), "utf8");
+  const styles = readStyles();
   const rendered = renderMarkdown("```json\n{\"enabled\": true, \"count\": 1}\n```", "code.md");
 
   assert.match(rendered.html, /class="hljs-punctuation">\{/);
@@ -669,7 +670,7 @@ test("应用服务器覆盖接口、静态资源和异常响应", async () => {
 
       result = await request(baseUrl, "/api/unknown");
       assert.equal(result.response.status, 404);
-      result = await request(baseUrl, "/styles.css");
+      result = await request(baseUrl, "/css/layout.css");
       assert.equal(result.response.status, 200);
       assert.match(result.body, /side-nav__children\.is-collapsed/);
       const styleEtag = result.response.headers.get("etag");
@@ -679,7 +680,7 @@ test("应用服务器覆盖接口、静态资源和异常响应", async () => {
       result = await request(baseUrl, "/vendor/mermaid.min.js");
       assert.equal(result.response.status, 200);
       assert.match(result.response.headers.get("content-type"), /^text\/javascript/);
-      const cachedStyle = await request(baseUrl, "/styles.css", { headers: { "If-None-Match": styleEtag } });
+      const cachedStyle = await request(baseUrl, "/css/layout.css", { headers: { "If-None-Match": styleEtag } });
       assert.equal(cachedStyle.response.status, 304);
       result = await request(baseUrl, "/missing-file.js");
       assert.equal(result.response.status, 404);

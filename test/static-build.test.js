@@ -92,6 +92,13 @@ test("静态构建生成独立页面、离线数据、资源和安全头", async
       "README.html",
       "guide/intro.html",
       "theme-init.js",
+      "css/base.css",
+      "css/layout.css",
+      "css/markdown.css",
+      "css/reader.css",
+      "css/api.css",
+      "css/overrides.css",
+      "css/print.css",
       "bootstrap.json",
       "data/documents/README.md.json",
       "data/documents/guide/intro.md.json",
@@ -119,7 +126,8 @@ test("静态构建生成独立页面、离线数据、资源和安全头", async
     const searchIndex = JSON.parse(await fsp.readFile(path.join(outputDir, "search-index.json"), "utf8"));
     const staticData = readStaticData(indexHtml);
 
-    assert.match(indexHtml, /href="\/docs\/styles\.css"/);
+    assert.match(indexHtml, /href="\/docs\/css\/base\.css"/);
+    assert.match(indexHtml, /href="\/docs\/css\/print\.css"/);
     assert.match(indexHtml, /href="\/docs\/vendor\/katex\/katex\.min\.css"/);
     assert.match(indexHtml, /src="\/docs\/script\.js"/);
     assert.match(indexHtml, /src="\/docs\/theme-init\.js"/);
@@ -141,7 +149,7 @@ test("静态构建生成独立页面、离线数据、资源和安全头", async
     assert.equal(readmeIndex.termLength, Object.values(readmeIndex.termCounts).reduce((sum, count) => sum + count, 0));
     // 静态产物没有服务端，代理必须在构建数据中关闭。
     assert.equal(bootstrap.config.api.proxy.enabled, false);
-    assert.match(guideHtml, /href="\/docs\/styles\.css"/);
+    assert.match(guideHtml, /href="\/docs\/css\/base\.css"/);
     assert.equal(staticData.staticBuild.bootstrapUrl, "bootstrap.json");
     assert.equal(bootstrap.staticBuild.documentUrls["guide/intro.md"], "/docs/guide/intro.html");
     assert.equal(bootstrap.tree.find((node) => node.path === "guide")?.path, "guide");

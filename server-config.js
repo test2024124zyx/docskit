@@ -38,7 +38,9 @@ const SKILL_INSTALL_PATH = "skills/install.md";
 const SKILL_ARCHIVE_PATH = "docskit-doc-writing.zip";
 const PUBLIC_ROOT_FILES = Object.freeze([SKILL_INSTALL_PATH, SKILL_ARCHIVE_PATH]);
 const STATIC_RESOURCE_PATHS = new Set([
-  "/", "/index.html", "/script.js", "/theme-init.js", "/styles.css", "/robots.txt", "/sitemap.xml",
+  "/", "/index.html", "/script.js", "/theme-init.js",
+  "/css/base.css", "/css/layout.css", "/css/markdown.css", "/css/reader.css", "/css/api.css", "/css/overrides.css", "/css/print.css",
+  "/robots.txt", "/sitemap.xml",
   "/search-core.js", "/code-block-core.js", "/client-search.js", "/client-navigation.js", "/client-api.js",
   "/client-api-renderer.js", "/client-api-snippets.js", "/client-api-headers.js", "/client-api-view.js", "/client-api-operations.js", "/document-view.js",
   "/client-reading.js", "/client-library.js", "/client-llm-tools.js", "/client-viewer.js", "/client-annotation.js", "/client-find.js",

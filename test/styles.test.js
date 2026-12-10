@@ -1,12 +1,10 @@
 "use strict";
 
 const assert = require("node:assert/strict");
-const fs = require("node:fs");
-const path = require("node:path");
 const test = require("node:test");
+const { readStyles } = require("./helpers/styles");
 
-const STYLES_PATH = path.join(__dirname, "..", "styles.css");
-const styles = fs.readFileSync(STYLES_PATH, "utf8");
+const styles = readStyles();
 
 // 字号声明必须使用阶梯变量；相对单位与打印物理单位属于有意保留的例外。
 const ALLOWED_LITERAL = [

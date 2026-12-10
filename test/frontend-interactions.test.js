@@ -5,6 +5,7 @@ const test = require("node:test");
 const vm = require("node:vm");
 const { pathToFileURL } = require("node:url");
 const { JSDOM } = require("jsdom");
+const { readStyles } = require("./helpers/styles");
 
 const root = path.resolve(__dirname, "..");
 const delay = (time = 0) => new Promise((resolve) => setTimeout(resolve, time));
@@ -633,7 +634,7 @@ test("API增强失败不破坏正文并可重试，切文档清理旧实例", as
 });
 
 test("文档全局样式不会覆盖API组件的填充图标和代码排版", () => {
-  const css = fs.readFileSync(path.join(root, "styles.css"), "utf8");
+  const css = readStyles();
   const dom = new JSDOM(`<style>${css}</style><svg id="document-icon"></svg><code id="document-code">示例</code><section class="api-reference"><svg id="api-icon" fill="currentColor"></svg><code id="api-code">示例</code></section>`);
   try {
     const { window } = dom;
@@ -688,7 +689,7 @@ test("文档操作区提供个人批注入口并可打开面板", async () => {
 
 test("宽表保留独立滚动边界且表头不被挤成竖排", () => {
   const { renderMarkdown } = require("../markdown");
-  const css = fs.readFileSync(path.join(root, "styles.css"), "utf8");
+  const css = readStyles();
   const source = fs.readFileSync(path.join(root, "docs/api/http/search.md"), "utf8");
   const html = renderMarkdown(source).html;
   const dom = new JSDOM(`<style>${css}</style><main class="main-content" style="width:390px"><div class="content-wrap"><article class="doc-article"><section class="markdown-section"><div class="markdown-body">${html}</div></section></article></div></main>`);
@@ -758,7 +759,7 @@ test("Mermaid 渲染失败时退出渲染状态并保留源码回退", async () 
 });
 
 test("Mermaid 渲染状态切换源码容器可见性并隔离图标样式", () => {
-  const css = fs.readFileSync(path.join(root, "styles.css"), "utf8");
+  const css = readStyles();
   const dom = new JSDOM(`<style>${css}</style>
     <div id="rendering" class="markdown-diagram is-rendering"><div id="rendering-source" class="markdown-mermaid__source"></div><pre id="rendering-fallback" class="markdown-mermaid__fallback"></pre></div>
     <div id="rendered" class="markdown-diagram is-rendered"><div id="rendered-source" class="markdown-mermaid__source"><svg id="rendered-svg"></svg></div><pre id="rendered-fallback" class="markdown-mermaid__fallback"></pre></div>
@@ -787,7 +788,7 @@ test("Mermaid 渲染状态切换源码容器可见性并隔离图标样式", () 
 });
 
 test("代码块中的公式使用浅色前景并适配打印", () => {
-  const css = fs.readFileSync(path.join(root, "styles.css"), "utf8");
+  const css = readStyles();
   // 代码块是深色底，公式必须继承浅色代码前景，否则对比度不足。
   assert.match(css, /\.code-block \.markdown-math--block[^{]*\{[^}]*color:\s*var\(--code-text\)/);
   // 打印主题把代码前景固定为 #111、背景固定为 #fff，公式随变量切换为纸面配色。
@@ -795,7 +796,7 @@ test("代码块中的公式使用浅色前景并适配打印", () => {
 });
 
 test("任务列表隐藏列表标记并让复选框对齐第一行", () => {
-  const css = fs.readFileSync(path.join(root, "styles.css"), "utf8");
+  const css = readStyles();
   const dom = new JSDOM(`<style>${css}</style><div class="markdown-body"><ul><li id="item" class="task-list-item"><label id="label" class="task-item"><input id="box" type="checkbox" disabled checked />任务文字</label></li></ul></div>`);
   try {
     const { window } = dom;

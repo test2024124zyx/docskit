@@ -1,0 +1,110 @@
+/* Markdown 阅读层：文档页头、正文排版、表格、代码块、行内代码与高亮配色。
+   依赖 base.css 的令牌；正文标题与表格按 --reading-font-size 等比缩放。 */
+.markdown-section { max-width: 100%; min-width: 0; padding-bottom: 55px; }
+.markdown-section .section-kicker { margin-bottom: 12px; font-size: var(--text-xs); color: var(--text-muted); }
+.markdown-section .doc-title, .doc-header h1, .markdown-body > h1 { max-width: 100%; margin: 0 0 16px; color: var(--text); font-size: var(--text-display); font-weight: 750; line-height: 1.25; letter-spacing: -.035em; text-wrap: balance; }
+.doc-header { margin-bottom: 32px; padding-bottom: 24px; border-bottom: 1px solid var(--border); }
+.doc-header .doc-description { max-width: 48rem; margin: 0 0 20px; color: var(--text-soft); font-size: calc(var(--reading-font-size) + 1px); line-height: 1.8; }
+.doc-header h1 { scroll-margin-top: calc(var(--topbar-height) + 24px); }
+.doc-header h1 .heading-copy { vertical-align: middle; }
+.markdown-section .doc-description { margin-bottom: 18px; }
+.doc-meta { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; min-width: 0; margin: 0; color: var(--text-muted); font-family: var(--font-code); font-size: var(--text-xs); line-height: 1.7; overflow-wrap: anywhere; }
+.markdown-body { max-width: 100%; min-width: 0; color: var(--text-soft); font-size: var(--reading-font-size); }
+.markdown-body h1, .markdown-body h2, .markdown-body h3, .markdown-body h4, .markdown-body h5, .markdown-body h6 { color: var(--text); scroll-margin-top: 100px; }
+.markdown-body h1 { margin: 0 0 20px; }
+/* 正文内标题按阅读字号等比缩放：默认 16px 正文下保持 26/20/18px 的原有层级。 */
+.markdown-body h2 { margin: 48px 0 18px; padding-top: 8px; font-size: calc(var(--reading-font-size) * 1.625); font-weight: 700; line-height: 1.4; letter-spacing: -.025em; text-wrap: balance; }
+.markdown-body h3 { margin: 32px 0 16px; font-size: calc(var(--reading-font-size) * 1.25); font-weight: 650; line-height: 1.5; }
+.markdown-body h4, .markdown-body h5, .markdown-body h6 { margin: 24px 0 16px; font-size: calc(var(--reading-font-size) * 1.125); }
+/* 文本流元素与段落共享同一阅读行宽，避免容器放宽后标题、列表和引用与段落左右边界错位 */
+.markdown-body :is(p, ul, ol, blockquote, h1, h2, h3, h4, h5, h6) { max-width: var(--reading-width); }
+.markdown-body p { max-width: var(--reading-width); margin: 0 0 22px; font-size: inherit; line-height: 1.85; overflow-wrap: anywhere; }
+.markdown-body > :first-child { margin-top: 0; }
+.markdown-body p + p { margin-top: 4px; }
+.markdown-body strong { color: var(--text); font-weight: 700; }
+.markdown-body em { color: var(--text-soft); }
+.markdown-body a { color: var(--accent-dark); text-decoration: underline; text-decoration-color: color-mix(in srgb, var(--accent) 35%, transparent); text-underline-offset: 3px; }
+.markdown-body a:hover { color: var(--accent-dark); text-decoration-color: currentColor; }
+.markdown-body ul, .markdown-body ol { margin: 9px 0 22px; padding-left: 24px; color: var(--text-soft); }
+.markdown-body li { padding-left: 4px; margin: 6px 0; line-height: 1.8; }
+.markdown-body li::marker { color: var(--accent); }
+/* 任务项用复选框代替列表标记，长文本换行时复选框保持对齐第一行。 */
+.markdown-body li.task-list-item { padding-left: 0; list-style: none; }
+.markdown-body .task-item { display: flex; align-items: flex-start; gap: 8px; }
+.markdown-body .task-item > input[type="checkbox"] { flex: 0 0 auto; margin-top: .4em; }
+.markdown-body input[type="checkbox"] { accent-color: var(--accent); }
+.markdown-body blockquote { margin: 22px 0; padding: 12px 17px; color: var(--text-soft); background: var(--accent-pale); border-left: 3px solid var(--accent); border-radius: 0 5px 5px 0; }
+.markdown-body blockquote p { margin: 0; }
+.markdown-callout { margin: 22px 0; padding: 13px 17px; color: var(--text-soft); background: var(--accent-pale); border-left: 3px solid var(--accent); border-radius: 0 5px 5px 0; }
+.markdown-callout strong { display: block; margin-bottom: 3px; color: var(--accent-dark); font-size: var(--text-xs); }
+.markdown-callout p { margin-bottom: 3px; }
+.markdown-callout p:last-child { margin-bottom: 0; }
+.markdown-callout--warning, .markdown-callout--caution { border-left-color: var(--yellow); background: color-mix(in srgb, var(--yellow) 12%, var(--surface)); }
+.markdown-callout--warning strong, .markdown-callout--caution strong { color: #9a6813; }
+.markdown-body hr { margin: 40px 0; border: 0; border-top: 1px solid var(--border); }
+.markdown-body .footnote-ref { font-size: .78em; line-height: 0; vertical-align: super; }
+.markdown-body .footnote-ref a { text-decoration: none; }
+.markdown-body .footnotes { margin-top: 44px; color: var(--text-muted); }
+.markdown-body .footnotes > hr { margin: 0 0 18px; }
+.markdown-body .footnotes > ol { margin: 0; padding-left: 25px; }
+.markdown-body .footnotes li { margin: 8px 0; padding-left: 4px; font-size: calc(var(--reading-font-size) * 0.875); line-height: 1.7; }
+.markdown-body .footnotes li p { margin-bottom: 8px; font-size: inherit; }
+/* 外部 Markdown 兼容：详情块、键盘按键、高亮、定义列表和清洗后的原生 HTML。 */
+.markdown-body .markdown-details { margin: 22px 0; padding: 0 16px; background: var(--surface-soft); border: 1px solid var(--border); border-radius: var(--radius-sm); }
+.markdown-body .markdown-details > summary { padding: 10px 0; color: var(--text); font-weight: 600; cursor: pointer; }
+.markdown-body .markdown-details[open] > summary { margin-bottom: 4px; border-bottom: 1px solid var(--border); }
+.markdown-body .markdown-details > :not(summary) { margin-top: 12px; }
+.markdown-body .markdown-details > :last-child { margin-bottom: 14px; }
+.markdown-body kbd { padding: 1px 5px; color: var(--text); font-family: var(--font-code); font-size: .85em; background: var(--surface-soft); border: 1px solid var(--border-strong); border-bottom-width: 2px; border-radius: 4px; }
+.markdown-body mark { padding: 0 2px; color: inherit; background: color-mix(in srgb, var(--yellow) 32%, transparent); border-radius: 2px; }
+.markdown-body dl { margin: 18px 0 22px; }
+.markdown-body dt { color: var(--text); font-weight: 600; }
+.markdown-body dd { margin: 4px 0 12px 20px; color: var(--text-soft); }
+.markdown-body .markdown-html { min-width: 0; max-width: 100%; overflow-x: auto; }
+.markdown-body .markdown-html > :first-child { margin-top: 0; }
+.markdown-body .markdown-html > :last-child { margin-bottom: 0; }
+.markdown-body .markdown-html img, .markdown-body .markdown-html video { max-width: 100%; height: auto; border-radius: 6px; }
+.markdown-body .markdown-html table { width: 100%; margin: 18px 0; font-size: calc(var(--reading-font-size) * 0.875); border-collapse: collapse; }
+.markdown-body .markdown-html th, .markdown-body .markdown-html td { padding: 8px 10px; text-align: left; border: 1px solid var(--border); }
+.markdown-body .markdown-html th { color: var(--text); font-weight: 600; background: var(--surface-soft); }
+.markdown-body .markdown-html details { margin: 16px 0; padding: 0 14px; border: 1px solid var(--border); border-radius: var(--radius-sm); }
+.markdown-body .markdown-html summary { padding: 8px 0; font-weight: 600; cursor: pointer; }
+.markdown-body .markdown-html [align="center"] { text-align: center; }
+.markdown-body .markdown-html [align="right"] { text-align: right; }
+.markdown-body .markdown-compat-inline { padding: 1px 5px; color: var(--coral); font-family: var(--font-code); font-size: .85em; background: color-mix(in srgb, var(--coral) 8%, transparent); border-bottom: 1px dashed var(--coral); border-radius: 3px; }
+.markdown-body .footnote-backref { margin-left: 8px; font-size: var(--text-xs); text-decoration: none; }
+.markdown-body > code, .markdown-body p code, .markdown-body li code, .markdown-body td code { padding: 2px 5px; color: var(--accent-dark); font-family: var(--font-code); font-size: .88em; background: var(--accent-pale); border-radius: 4px; }
+.markdown-body pre code { padding: 0; color: inherit; font-family: inherit; font-size: inherit; background: transparent; border-radius: 0; }
+.markdown-code__content.hljs { color: var(--code-text); background: transparent; }
+.markdown-code__content .hljs-comment, .markdown-code__content .hljs-quote, .markdown-code__content .hljs-doctag { color: #8ca69b; font-style: italic; }
+.markdown-code__content .hljs-keyword, .markdown-code__content .hljs-selector-tag, .markdown-code__content .hljs-literal, .markdown-code__content .hljs-meta, .markdown-code__content .hljs-template-tag { color: #f6b26b; }
+.markdown-code__content .hljs-string, .markdown-code__content .hljs-regexp, .markdown-code__content .hljs-code, .markdown-code__content .hljs-char { color: #9fe3a8; }
+.markdown-code__content .hljs-number, .markdown-code__content .hljs-symbol, .markdown-code__content .hljs-bullet { color: #8fd3ff; }
+.markdown-code__content .hljs-title, .markdown-code__content .hljs-section, .markdown-code__content .hljs-built_in, .markdown-code__content .hljs-builtin-name, .markdown-code__content .hljs-formula { color: #d7b6ff; }
+.markdown-code__content .hljs-variable, .markdown-code__content .hljs-variable.language_, .markdown-code__content .hljs-template-variable, .markdown-code__content .hljs-subst { color: #f0a9c1; }
+.markdown-code__content .hljs-type, .markdown-code__content .hljs-params, .markdown-code__content .hljs-attr, .markdown-code__content .hljs-attribute, .markdown-code__content .hljs-property { color: #f2d28b; }
+.markdown-code__content .hljs-tag, .markdown-code__content .hljs-name, .markdown-code__content .hljs-selector-class, .markdown-code__content .hljs-selector-id, .markdown-code__content .hljs-selector-pseudo { color: #8fd3ff; }
+.markdown-code__content .hljs-title.function_, .markdown-code__content .hljs-title.class_ { color: #b9d7ff; }
+.markdown-code__content .hljs-operator, .markdown-code__content .hljs-punctuation { color: #b8c8c1; }
+.markdown-code__content .hljs-link { color: #8fd3ff; text-decoration: underline; text-underline-offset: 2px; }
+.markdown-code__content .hljs-strong { color: #f6b26b; font-weight: 700; }
+.markdown-code__content .hljs-emphasis { color: #9fe3a8; font-style: italic; }
+.markdown-code__content .hljs-addition { color: #9fe3a8; background: rgba(159, 227, 168, .12); }
+.markdown-code__content .hljs-deletion { color: #f0a9c1; background: rgba(240, 169, 193, .12); }
+.markdown-code { margin: 20px 0 24px; }
+.markdown-body .code-block + p { margin-top: 25px; }
+.markdown-body pre { text-align: left; }
+/* 代码行通过 CSS counter 生成行号，无需服务端逐个输出 DOM 元素。 */
+.markdown-code__pre { display: flex; align-items: stretch; width: 100%; max-width: 100%; min-width: 0; padding: 0; overflow-x: auto; overflow-y: hidden; background-color: var(--code-bg); }
+.markdown-code__pre--line-numbers { counter-reset: markdown-line; }
+
+.markdown-code__line { display: block; min-width: max-content; line-height: 1.6; }
+.markdown-code__pre--line-numbers .markdown-code__line::before { counter-increment: markdown-line; content: counter(markdown-line); display: inline-block; min-width: 2.5em; padding-right: 12px; margin-right: 12px; text-align: right; color: var(--code-muted); border-right: 1px solid var(--code-border); user-select: none; }
+.markdown-code__pre--wrap .markdown-code__line { white-space: pre-wrap; overflow-wrap: anywhere; word-break: break-word; }
+/* 代码块内容使用透明背景，避免抽屉等非正文区域命中行内 code 的浅色背景。 */
+.markdown-code .markdown-code__content { display: block; flex: 1 1 auto; align-self: stretch; min-width: 0; padding: 18px 20px 20px; color: var(--code-text); font-family: var(--font-code); font-size: var(--text-sm); line-height: 1.6; white-space: pre; background: transparent; }
+.markdown-code__pre--wrap { white-space: pre-wrap; overflow-wrap: anywhere; }
+/* 阅读偏好：代码自动换行开关。 */
+body.code-wrap .markdown-code__pre { overflow-x: hidden; }
+body.code-wrap .markdown-code__content { white-space: pre-wrap; overflow-wrap: anywhere; }
+body.code-wrap .markdown-code__line { min-width: 0; white-space: pre-wrap; overflow-wrap: anywhere; }
