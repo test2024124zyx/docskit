@@ -63,3 +63,33 @@ test("!important 仅保留语义兜底与第三方竞争，其余通过特异度
   }
   assert.equal(lines.length, 3, "!important 行数应与白名单一致");
 });
+
+test("过渡与动画的时长和缓动统一使用动效 token", () => {
+  const declarations = Array.from(styles.matchAll(/(?<!-)(?:transition|animation):\s*([^;}]+)/g), (match) => match[1].trim());
+  assert.ok(declarations.length > 0);
+  for (const value of declarations) {
+    // 拖拽禁用过渡；加载指示器需要固定匀速循环。
+    if (value === "none" || value === "loading-spin .7s linear infinite") continue;
+    for (const part of value.split(",")) {
+      const segment = part.trim();
+      if (!segment) continue;
+      assert.match(segment, /var\(--motion-(?:fast|normal)\)/, `动效时长应使用 token：${value}`);
+      assert.match(segment, /var\(--motion-ease\)/, `动效缓动应使用 token：${value}`);
+    }
+  }
+});
+
+test("顶栏毛玻璃使用统一变量，并提供减少透明与不支持时的降级", () => {
+  assert.match(styles, /\.topbar \{[^}]*background: var\(--topbar-bg\)/s);
+  assert.match(styles, /\.topbar \{[^}]*backdrop-filter: blur\(var\(--blur-strong\)\)/s);
+  assert.match(styles, /body\[data-theme="dark"\] \{[^}]*--topbar-bg: rgba\(16, 23, 34, \.94\)/s);
+  // 特性检测中的 blur(1px) 不是实际样式，扫描前排除。
+  const blurStyles = styles.replace(/@supports not \(\(backdrop-filter: blur\(1px\)\) or \(-webkit-backdrop-filter: blur\(1px\)\)\)/, "");
+  for (const match of blurStyles.matchAll(/backdrop-filter:\s*blur\((var\(--blur-[a-z]+\)|[0-9.]+px)\)/g)) {
+    assert.match(match[1], /^var\(--blur-(?:strong|soft|modal)\)$/, `毛玻璃半径应使用 token：${match[1]}`);
+  }
+  // 近距离兜底检查：任何以像素值声明的模糊都不允许。
+  assert.doesNotMatch(blurStyles, /backdrop-filter:\s*blur\(\s*[0-9]/);
+  assert.match(styles, /@media \(prefers-reduced-transparency: reduce\)/);
+  assert.match(styles, /@supports not \(\(backdrop-filter: blur\(1px\)\) or \(-webkit-backdrop-filter: blur\(1px\)\)\)/);
+});

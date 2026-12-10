@@ -29,6 +29,11 @@
   --motion-fast: 140ms;
   --motion-normal: 220ms;
   --motion-ease: cubic-bezier(.2, .7, .2, 1);
+  /* 顶栏与浮层的毛玻璃：模糊半径和半透明背景集中定义，深色主题覆盖背景变量。 */
+  --topbar-bg: rgba(255, 255, 255, .92);
+  --blur-strong: 14px;
+  --blur-soft: 8px;
+  --blur-modal: 4px;
   --shadow: 0 16px 48px rgba(24, 40, 70, .12), 0 2px 6px rgba(24, 40, 70, .04);
   --topbar-height: 68px;
   --sidebar-width: 260px;
@@ -106,9 +111,10 @@ svg:where(:not(.api-reference *)) { display: block; fill: none; stroke: currentC
   justify-content: space-between;
   height: var(--topbar-height);
   padding: 0 30px;
-  background: rgba(255, 255, 255, 0.92);
+  background: var(--topbar-bg);
   border-bottom: 1px solid var(--border);
-  backdrop-filter: blur(14px);
+  backdrop-filter: blur(var(--blur-strong));
+  -webkit-backdrop-filter: blur(var(--blur-strong));
 }
 
 .topbar__left, .topbar__right, .brand, .search-trigger, .topbar-control, .topbar-link, .button, .copy-button, .component-showcase__header a, .resource-item, .sidebar__footer-link { display: flex; align-items: center; }
@@ -129,16 +135,16 @@ svg:where(:not(.api-reference *)) { display: block; fill: none; stroke: currentC
 .brand-context { color: var(--text-soft); font-size: var(--text-sm); }
 
 .topbar__right { gap: 20px; }
-.topbar-link { color: var(--text-soft); font-size: var(--text-sm); transition: color .18s ease; }
+.topbar-link { color: var(--text-soft); font-size: var(--text-sm); transition: color var(--motion-fast) var(--motion-ease); }
 .topbar-link:hover { color: var(--accent); }
 .topbar-control { gap: 6px; padding: 6px 0; color: var(--text-soft); font-size: var(--text-xs); background: none; border: 0; cursor: pointer; }
 .topbar-control svg { width: 14px; height: 14px; }
-.icon-button { display: grid; place-items: center; width: 40px; height: 40px; padding: 0; color: var(--text-soft); background: transparent; border: 1px solid transparent; border-radius: var(--radius-md); cursor: pointer; transition: background var(--motion-fast), color var(--motion-fast), transform var(--motion-fast); }
+.icon-button { display: grid; place-items: center; width: 40px; height: 40px; padding: 0; color: var(--text-soft); background: transparent; border: 1px solid transparent; border-radius: var(--radius-md); cursor: pointer; transition: background var(--motion-fast) var(--motion-ease), color var(--motion-fast) var(--motion-ease), transform var(--motion-fast) var(--motion-ease); }
 .icon-button:active { transform: scale(.94); }
 .icon-button:hover { color: var(--accent); background: var(--accent-pale); }
 .icon-button svg { width: 18px; height: 18px; }
 .theme-icon--dark { display: none; }
-.search-trigger { gap: 10px; min-width: 176px; height: 40px; padding: 0 12px; color: var(--text-muted); font-size: var(--text-sm); text-align: left; background: var(--surface-soft); border: 1px solid var(--border); border-radius: var(--radius-md); cursor: pointer; transition: border-color var(--motion-fast), background var(--motion-fast); }
+.search-trigger { gap: 10px; min-width: 176px; height: 40px; padding: 0 12px; color: var(--text-muted); font-size: var(--text-sm); text-align: left; background: var(--surface-soft); border: 1px solid var(--border); border-radius: var(--radius-md); cursor: pointer; transition: border-color var(--motion-fast) var(--motion-ease), background var(--motion-fast) var(--motion-ease); }
 .search-trigger:hover { background: var(--surface); border-color: var(--border-strong); }
 .search-trigger svg { width: 15px; height: 15px; }
 .search-trigger kbd { margin-left: auto; padding: 1px 5px; color: var(--text-muted); font-family: var(--font-code); font-size: var(--text-2xs); border: 1px solid var(--border); border-radius: 4px; }
