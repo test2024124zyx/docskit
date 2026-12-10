@@ -432,8 +432,8 @@ test("代码块布局不会拉伸行号栏并覆盖常见高亮 token", () => {
   assert.match(styles, /\.markdown-code__line \{[^}]*line-height: 1\.6;/s);
   assert.match(styles, /\.markdown-code \.markdown-code__content \{[^}]*padding: 18px 20px 20px;[^}]*line-height: 1\.6;/s);
   // 调试页只保留实际响应，隐藏合同中的响应定义表。
-  assert.match(styles, /\.responses-inner > \.responses-table \{ display: none !important; \}/);
-  assert.match(styles, /\.responses-wrapper > \.opblock-section-header \{ display: none !important; \}/);
+  assert.match(styles, /\.api-reference \.swagger-ui \.responses-inner > \.responses-table \{ display: none; \}/);
+  assert.match(styles, /\.api-reference \.swagger-ui \.opblock \.responses-wrapper > \.opblock-section-header \{ display: none; \}/);
   // 接口默认展开且不再提供分组/接口折叠；Servers 切换块移除。
   assert.match(styles, /\.opblock-summary-control \{ pointer-events: none; \}/);
   assert.match(styles, /\.opblock-tag \.expand-operation \{ display: none; \}/);

@@ -790,7 +790,8 @@ test("代码块中的公式使用浅色前景并适配打印", () => {
   const css = fs.readFileSync(path.join(root, "styles.css"), "utf8");
   // 代码块是深色底，公式必须继承浅色代码前景，否则对比度不足。
   assert.match(css, /\.code-block \.markdown-math--block[^{]*\{[^}]*color:\s*var\(--code-text\)/);
-  assert.match(css, /@media print[\s\S]*?\.code-block \.markdown-math--block[^{]*\{[^}]*color:\s*#111/);
+  // 打印主题把代码前景固定为 #111、背景固定为 #fff，公式随变量切换为纸面配色。
+  assert.match(css, /@media print[\s\S]*?--code-bg: #fff;[\s\S]*?--code-text: #111;/);
 });
 
 test("任务列表隐藏列表标记并让复选框对齐第一行", () => {
