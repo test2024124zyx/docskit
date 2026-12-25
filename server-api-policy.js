@@ -81,8 +81,14 @@ function apiConnectSources(documents) {
       for (const method of HTTP_METHODS) collect(item[method]?.servers);
       if (item.$ref) collectPath(referencedObject(spec, item.$ref, document.path, "路径"));
     };
-    Object.values(spec.paths || {}).forEach(collectPath);
-    Object.values(spec.webhooks || {}).forEach(collectPath);
+    for (const [key, item] of Object.entries(spec.paths || {})) {
+      if (!key.startsWith("/")) continue;
+      collectPath(item);
+    }
+    for (const [key, item] of Object.entries(spec.webhooks || {})) {
+      if (key.startsWith("x-")) continue;
+      collectPath(item);
+    }
     const visitedSecurity = new Set();
     const collectSecurity = (scheme) => {
       if (!scheme || typeof scheme !== "object" || visitedSecurity.has(scheme)) return;
@@ -90,11 +96,15 @@ function apiConnectSources(documents) {
       if (scheme.$ref) collectSecurity(referencedObject(spec, scheme.$ref, document.path, "认证"));
       if (scheme.type !== "oauth2") return;
       // 只信任作者明确声明的令牌和刷新地址，动态发现结果不得扩展连接权限。
-      for (const flow of Object.values(scheme.flows || {})) {
+      for (const [flowName, flow] of Object.entries(scheme.flows || {})) {
+        if (flowName.startsWith("x-")) continue;
         for (const key of ["tokenUrl", "refreshUrl"]) if (flow?.[key] !== undefined) collectOrigin(flow[key]);
       }
     };
-    Object.values(spec.components?.securitySchemes || {}).forEach(collectSecurity);
+    for (const [key, scheme] of Object.entries(spec.components?.securitySchemes || {})) {
+      if (key.startsWith("x-")) continue;
+      collectSecurity(scheme);
+    }
   }
   const sources = [...origins].sort();
   if (Buffer.byteLength(sources.join(" ")) > MAX_API_CONNECT_BYTES) throw invalidServer("站点", `服务器来源列表超过 ${MAX_API_CONNECT_BYTES} 字节`);

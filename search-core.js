@@ -328,20 +328,99 @@
     return score;
   }
 
+  // 将原始文本按 NFKC 归一化并记录每个归一化字符对应的原始 UTF-16 区间，保证摘要与高亮不偏位。
+  function buildNormalizedTextMap(source) {
+    const text = String(source || "");
+    let normalized = "";
+    const starts = [];
+    const ends = [];
+    let index = 0;
+    while (index < text.length) {
+      const start = index;
+      const code = text.codePointAt(index);
+      let end = index + (code > 0xffff ? 2 : 1);
+      if (/\s/.test(text[start])) {
+        while (end < text.length && /\s/.test(text[end])) end += 1;
+        normalized += " ";
+        starts.push(start);
+        ends.push(end);
+        index = end;
+        continue;
+      }
+      while (end < text.length) {
+        const nextCode = text.codePointAt(end);
+        const nextChar = String.fromCodePoint(nextCode);
+        if (!/\p{M}/u.test(nextChar)) break;
+        end += nextCode > 0xffff ? 2 : 1;
+      }
+      const mapped = text.slice(start, end).normalize("NFKC").toLocaleLowerCase();
+      for (let cursor = 0; cursor < mapped.length; cursor += 1) {
+        normalized += mapped[cursor];
+        starts.push(start);
+        ends.push(end);
+      }
+      index = end;
+    }
+    return { normalized, starts, ends };
+  }
+
+  function findNormalizedMatches(source, terms) {
+    const text = String(source || "");
+    const normalizedTerms = [...new Set((terms || []).map((term) => normalizeSearchText(term)).filter(Boolean))];
+    if (!text || !normalizedTerms.length) return [];
+    const { normalized, starts, ends } = buildNormalizedTextMap(text);
+    const spans = [];
+    let offset = 0;
+    while (offset < normalized.length) {
+      let best = null;
+      for (const term of normalizedTerms) {
+        const matchIndex = normalized.indexOf(term, offset);
+        if (matchIndex < 0) continue;
+        if (!best || matchIndex < best.index || (matchIndex === best.index && term.length > best.length)) {
+          best = { index: matchIndex, length: term.length };
+        }
+      }
+      if (!best) break;
+      const origStart = starts[best.index];
+      const origEnd = ends[best.index + best.length - 1];
+      if (Number.isInteger(origStart) && Number.isInteger(origEnd) && origEnd > origStart) {
+        const previous = spans[spans.length - 1];
+        if (previous && origStart < previous.end) previous.end = Math.max(previous.end, origEnd);
+        else spans.push({ start: origStart, end: origEnd });
+      }
+      offset = best.index + best.length;
+    }
+    return spans;
+  }
+
+  function clampCodePointStart(text, index) {
+    if (index <= 0 || index >= text.length) return Math.max(0, Math.min(text.length, index));
+    const code = text.charCodeAt(index);
+    return code >= 0xdc00 && code <= 0xdfff ? index - 1 : index;
+  }
+
+  function clampCodePointEnd(text, index) {
+    if (index <= 0 || index >= text.length) return Math.max(0, Math.min(text.length, index));
+    const prev = text.charCodeAt(index - 1);
+    return prev >= 0xd800 && prev <= 0xdbff ? index + 1 : index;
+  }
+
   function snippet(value, terms) {
     const text = String(value || "").replace(/\s+/g, " ").trim();
-    const lower = text.toLocaleLowerCase();
-    const hits = terms.map((term) => lower.indexOf(term)).filter((index) => index >= 0);
-    const start = Math.max(0, (hits.length ? Math.min(...hits) : 0) - SNIPPET_CONTEXT);
-    const end = Math.min(text.length, start + SNIPPET_LENGTH);
+    const matches = findNormalizedMatches(text, terms);
+    const first = matches[0];
+    const anchor = first ? first.start : 0;
+    const start = clampCodePointStart(text, Math.max(0, anchor - SNIPPET_CONTEXT));
+    const targetEnd = first ? Math.max(start + SNIPPET_LENGTH, first.end) : start + SNIPPET_LENGTH;
+    const end = clampCodePointEnd(text, Math.min(text.length, targetEnd));
     return `${start ? "…" : ""}${text.slice(start, end)}${end < text.length ? "…" : ""}`;
   }
 
-  function searchDocuments(documents, query, options = {}) {
+  function searchDocumentsPage(documents, query, options = {}) {
     const normalized = normalizeSearchText(query);
-    if (!normalized || normalized.length > MAX_QUERY_LENGTH) return [];
+    if (!normalized || normalized.length > MAX_QUERY_LENGTH) return { total: 0, results: [] };
     const terms = tokenizeQuery(normalized);
-    if (!terms.length) return [];
+    if (!terms.length) return { total: 0, results: [] };
     const limit = Number.isInteger(options.limit) && options.limit > 0 ? options.limit : DEFAULT_LIMIT;
     const offset = Number.isSafeInteger(options.offset) && options.offset > 0 ? options.offset : 0;
     const dir = normalizeSearchText(options.dir || "").replace(/\/+$/, "");
@@ -402,23 +481,30 @@
         iconColors: document.iconColors
       });
     }
-    return results
-      .sort(compareResults)
-      .slice(offset, offset + limit)
-      .map((result) => ({
-        path: result.path,
-        title: result.title,
-        description: result.description,
-        snippet: snippet(result.content, result.hitTerms),
-        score: result.score,
-        hash: result.hash,
-        sectionTitle: result.sectionTitle,
-        partial: result.partial,
-        icon: result.icon,
-        iconColor: result.iconColor,
-        iconColors: result.iconColors
-      }));
+    const sorted = results.sort(compareResults);
+    return {
+      total: sorted.length,
+      results: sorted
+        .slice(offset, offset + limit)
+        .map((result) => ({
+          path: result.path,
+          title: result.title,
+          description: result.description,
+          snippet: snippet(result.content, result.hitTerms),
+          score: result.score,
+          hash: result.hash,
+          sectionTitle: result.sectionTitle,
+          partial: result.partial,
+          icon: result.icon,
+          iconColor: result.iconColor,
+          iconColors: result.iconColors
+        }))
+    };
   }
 
-  return { searchDocuments, warmSearchIndex, createSearchIndex, snippet, normalizeSearchText, tokenizeQuery, tokenizeText, countTerms, MAX_QUERY_LENGTH };
+  function searchDocuments(documents, query, options = {}) {
+    return searchDocumentsPage(documents, query, options).results;
+  }
+
+  return { searchDocuments, searchDocumentsPage, warmSearchIndex, createSearchIndex, snippet, findNormalizedMatches, normalizeSearchText, tokenizeQuery, tokenizeText, countTerms, MAX_QUERY_LENGTH };
 });
