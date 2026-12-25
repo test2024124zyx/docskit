@@ -5,6 +5,8 @@
 .reading-panel[hidden] { display: none; }
 .reading-panel__header { display: flex; align-items: center; justify-content: space-between; margin-bottom: 12px; }
 .reading-panel__header strong { font-size: var(--text-sm); }
+.reading-panel__notice { margin: 0 0 8px; padding: 6px 8px; color: var(--coral); font-size: var(--text-xs); background: color-mix(in srgb, var(--coral) 8%, transparent); border-radius: var(--radius-sm); }
+.reading-panel__notice[hidden] { display: none; }
 .reading-panel__close { width: 28px; height: 28px; padding: 0; color: var(--text-muted); font-size: var(--text-2xl); line-height: 1; background: transparent; border: 1px solid var(--border); border-radius: var(--radius-sm); cursor: pointer; }
 .reading-panel__section { display: flex; align-items: center; justify-content: space-between; gap: 10px; padding: 10px 0; border-top: 1px solid var(--border); }
 .reading-panel__section:first-of-type { border-top: 0; }
@@ -166,7 +168,10 @@
 .code-viewer-button { display: inline-flex; align-items: center; justify-content: center; width: 26px; height: 26px; padding: 0; color: var(--code-muted); background: transparent; border: 1px solid transparent; border-radius: 4px; cursor: pointer; }
 .code-viewer-button:hover { color: #fff; background: rgba(255, 255, 255, .07); }
 .code-viewer-button svg { width: 14px; height: 14px; }
-.code-block.is-collapsed .markdown-code__pre { display: none; }
+.code-block.is-collapsed .markdown-code__pre,
+.code-block.is-collapsed .markdown-math--block,
+.code-block.is-collapsed .markdown-mermaid__fallback,
+.code-block.markdown-diagram.is-collapsed .markdown-mermaid__source { display: none; }
 .code-block.is-collapsed .code-header { border-bottom: 0; }
 /* 文档内查找。 */
 .find-bar { position: fixed; z-index: 65; top: calc(var(--topbar-height) + 8px); right: 20px; display: flex; align-items: center; gap: 6px; padding: 8px 10px; background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius-md); box-shadow: var(--shadow); }

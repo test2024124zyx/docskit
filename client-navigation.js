@@ -2,7 +2,7 @@
   if (typeof module === "object" && module.exports) module.exports = factory;
   else root.DocsKitNavigation = factory;
 })(typeof window === "undefined" ? globalThis : window, function createNavigation(context) {
-  const { state, window, document, docUrl, staticBuildData, staticUrl, iconSvg, copyTextToClipboard, showToast } = context;
+  const { state, window, document, docUrl, staticBuildData, staticUrl, runtimeUrl, iconSvg, copyTextToClipboard, showToast } = context;
   const $ = (selector) => document.querySelector(selector);
   const sidebar = $("#sidebar");
   const overlay = $(".mobile-overlay");
@@ -202,7 +202,7 @@
     const breadcrumb = $("#breadcrumb");
     breadcrumb.replaceChildren();
     const home = document.createElement("a");
-    home.href = staticBuildData() ? staticUrl("") : "/";
+    home.href = staticBuildData() ? staticUrl("") : (typeof runtimeUrl === "function" ? runtimeUrl("") : "/");
     home.textContent = "文档";
     breadcrumb.append(home);
     let nodes = state.tree;

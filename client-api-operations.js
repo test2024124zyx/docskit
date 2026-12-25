@@ -7,7 +7,8 @@
 
   const headerTools = root.DocsKitApiHeaders || (typeof require === "function" ? require("./client-api-headers") : null);
 
-  const MAX_BODY_CHARS = 256 * 1024;
+  const MAX_BODY_BYTES = 256 * 1024;
+  const MAX_BODY_CHARS = MAX_BODY_BYTES;
   const MAX_TOTAL_BYTES = 2 * 1024 * 1024;
   const MAX_HISTORY_ENTRIES = 50;
   const WAIT_TIMEOUT_MS = 5000;
@@ -19,10 +20,128 @@
   const HISTORY_MAX_AGE_MS = 30 * 24 * 60 * 60 * 1000;
   const MAX_BASE_URL_HISTORY = 10;
   let instanceSequence = 0;
-  // 凭据类请求头只在当前请求中使用，不写入 localStorage。
-  const SENSITIVE_HEADER = /(?:^|[-_])(?:authorization|cookie|auth|token|secret|api-?key|key)(?:$|[-_])/i;
+  // 凭据类请求头、响应头与查询参数不写入 localStorage；同时结合 OpenAPI securitySchemes 动态补充。
+  const SENSITIVE_HEADER = /(?:^|[-_])(?:authorization|proxy-authorization|www-authenticate|proxy-authenticate|cookie|set-cookie2?|auth|token|secret|api-?key|key|session|credential|password|passwd|signature|sig|jwt|bearer|csrf|xsrf)(?:$|[-_])/i;
+  const SENSITIVE_QUERY_PARAM = /(?:^|[-_])(?:token|access_?token|id_?token|refresh_?token|api_?key|apikey|key|secret|auth|password|passwd|pwd|sig|signature|credential|session|jwt|client_?secret|code)(?:$|[-_])/i;
+  const SENSITIVE_RESPONSE_BODY_KEY = /^(?:access_?token|refresh_?token|id_?token|client_?secret|private_?key|secret_?key|api_?key|apikey|password|passwd|session_?token|auth_?token|jwt)$/i;
   const HISTORY_ICON = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 12a9 9 0 1 0 3-6.7L3 8.5M3 3v5.5h5.5M12 7v5l3 2"/></svg>';
   const COPY_ICON = '<svg viewBox="0 0 24 24" aria-hidden="true"><rect x="8" y="8" width="11" height="11" rx="1.5" /><path d="M5 16V5a1 1 0 0 1 1-1h11" /></svg>';
+
+  function utf8ByteLength(window, text) {
+    const Encoder = window?.TextEncoder || globalThis.TextEncoder;
+    const value = String(text ?? "");
+    if (Encoder) return new Encoder().encode(value).length;
+    return value.length;
+  }
+
+  function extractSecurityPolicy(spec) {
+    const headerNames = new Set();
+    const queryNames = new Set();
+    const cookieNames = new Set();
+    const schemes = {
+      ...(spec?.securityDefinitions && typeof spec.securityDefinitions === "object" ? spec.securityDefinitions : {}),
+      ...(spec?.components?.securitySchemes && typeof spec.components.securitySchemes === "object" ? spec.components.securitySchemes : {})
+    };
+    for (const scheme of Object.values(schemes)) {
+      if (!scheme || typeof scheme !== "object") continue;
+      if (scheme.type === "apiKey" && typeof scheme.name === "string" && scheme.name.trim()) {
+        const name = scheme.name.trim().toLowerCase();
+        if (scheme.in === "header") headerNames.add(name);
+        else if (scheme.in === "query") queryNames.add(name);
+        else if (scheme.in === "cookie") cookieNames.add(name);
+      }
+    }
+    return { headerNames, queryNames, cookieNames };
+  }
+
+  function isSensitiveHeader(name, policy) {
+    const lower = String(name || "").trim().toLowerCase();
+    if (!lower) return false;
+    return SENSITIVE_HEADER.test(lower) || Boolean(policy?.headerNames?.has(lower));
+  }
+
+  function isSensitiveQueryParam(name, policy) {
+    const lower = String(name || "").trim().toLowerCase();
+    if (!lower) return false;
+    return SENSITIVE_QUERY_PARAM.test(lower) || Boolean(policy?.queryNames?.has(lower));
+  }
+
+  function sanitizeUrl(rawUrl, window, policy) {
+    let parsed;
+    try { parsed = new URL(rawUrl, window.location.href); } catch { return { url: String(rawUrl || ""), path: String(rawUrl || ""), hasSensitiveQuery: false }; }
+    let hasSensitiveQuery = Boolean(parsed.username || parsed.password);
+    parsed.username = "";
+    parsed.password = "";
+    if (parsed.search) {
+      const sanitizedParams = [];
+      for (const [key, value] of parsed.searchParams.entries()) {
+        if (isSensitiveQueryParam(key, policy)) {
+          hasSensitiveQuery = true;
+          sanitizedParams.push(`${encodeURIComponent(key)}=REDACTED`);
+        } else {
+          sanitizedParams.push(`${encodeURIComponent(key)}=${encodeURIComponent(value)}`);
+        }
+      }
+      parsed.search = sanitizedParams.length ? `?${sanitizedParams.join("&")}` : "";
+    }
+    return {
+      url: parsed.href,
+      path: `${parsed.pathname}${parsed.search}`,
+      hasSensitiveQuery
+    };
+  }
+
+  function containsSensitivePayloadField(value, depth = 0) {
+    if (depth > 4 || !value || typeof value !== "object") return false;
+    if (Array.isArray(value)) {
+      for (let index = 0; index < Math.min(value.length, 20); index += 1) {
+        if (containsSensitivePayloadField(value[index], depth + 1)) return true;
+      }
+      return false;
+    }
+    for (const [key, entry] of Object.entries(value)) {
+      if (SENSITIVE_RESPONSE_BODY_KEY.test(key) && entry !== null && entry !== undefined && entry !== "") return true;
+      if (containsSensitivePayloadField(entry, depth + 1)) return true;
+    }
+    return false;
+  }
+
+  function operationHasSecurity(spec, method, pathname) {
+    if (!spec || typeof spec !== "object") return false;
+    const paths = spec.paths && typeof spec.paths === "object" ? spec.paths : null;
+    if (paths && pathname) {
+      const normalizedMethod = String(method || "GET").toLowerCase();
+      for (const [opPath, pathItem] of Object.entries(paths)) {
+        if (!pathItem || typeof pathItem !== "object" || !pathItem[normalizedMethod]) continue;
+        const regex = new RegExp(`^${opPath.split(/(\{[^{}]+\})/).map((p) => (p.startsWith("{") && p.endsWith("}") ? "[^/]+" : p.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"))).join("")}$`);
+        if (!pathname.endsWith(opPath) && !regex.test(pathname)) continue;
+        const op = pathItem[normalizedMethod];
+        if (Array.isArray(op.security)) return op.security.some((item) => item && Object.keys(item).length > 0);
+        break;
+      }
+    }
+    return Array.isArray(spec.security) && spec.security.some((item) => item && Object.keys(item).length > 0);
+  }
+
+  function resolveOperationDefaultBase(spec, method, opPath, window, fallbackBase) {
+    const pathItem = opPath && spec?.paths && typeof spec.paths === "object" ? spec.paths[opPath] : null;
+    const op = method && pathItem && typeof pathItem === "object" ? pathItem[String(method).toLowerCase()] : null;
+    const servers = (Array.isArray(op?.servers) && op.servers.length)
+      ? op.servers
+      : ((Array.isArray(pathItem?.servers) && pathItem.servers.length)
+        ? pathItem.servers
+        : (Array.isArray(spec?.servers) && spec.servers.length ? spec.servers : null));
+    if (!servers) return fallbackBase;
+    const server = servers[0];
+    const variables = server?.variables && typeof server.variables === "object" ? server.variables : {};
+    const raw = server && typeof server.url === "string" ? server.url : "/";
+    const resolved = raw.replace(/\{([^{}]+)\}/g, (match, name) => {
+      const variable = variables[name];
+      return variable && typeof variable.default === "string" ? variable.default : match;
+    });
+    try { return new URL(resolved, window.location.href).href.replace(/\/$/, ""); }
+    catch { return fallbackBase; }
+  }
 
   function readStorage(window) {
     try { return window.localStorage || null; } catch { return null; }
@@ -112,10 +231,11 @@
   }
 
   function addHistory(window, record) {
-    // 最新记录在前；按条数和总字节双重限制，避免历史占满 localStorage。
+    // 最新记录在前；按条数和 UTF-8 序列化总字节双重限制，避免多字节内容超出存储预算。
     const entries = [record, ...readHistory(window)].slice(0, MAX_HISTORY_ENTRIES);
-    let total = entries.reduce((sum, entry) => sum + JSON.stringify(entry).length, 0);
-    while (entries.length > 1 && total > MAX_TOTAL_BYTES) total -= JSON.stringify(entries.pop()).length;
+    while (entries.length > 1 && utf8ByteLength(window, JSON.stringify(entries)) > MAX_TOTAL_BYTES) {
+      entries.pop();
+    }
     writeHistory(window, entries);
     return entries;
   }
@@ -126,57 +246,128 @@
     try { storage.removeItem(HISTORY_STORAGE_KEY); } catch { /* 忽略访问异常 */ }
   }
 
-  // 响应体可能很大，只读取保存上限内的文本，并及时取消多余的流。
-  async function readLimitedText(response, limit) {
+  // 在不拆断多字节 UTF-8 序列的前提下确定可完整解码的安全截断长度。
+  function trimIncompleteUtf8Tail(bytes) {
+    let end = bytes.length;
+    if (end === 0) return bytes;
+    let index = end - 1;
+    let continuations = 0;
+    while (index >= 0 && (bytes[index] & 0xc0) === 0x80 && continuations < 3) {
+      continuations += 1;
+      index -= 1;
+    }
+    if (index < 0) return bytes.subarray(0, 0);
+    const lead = bytes[index];
+    let expected = 1;
+    if ((lead & 0x80) === 0) expected = 1;
+    else if ((lead & 0xe0) === 0xc0) expected = 2;
+    else if ((lead & 0xf0) === 0xe0) expected = 3;
+    else if ((lead & 0xf8) === 0xf0) expected = 4;
+    else return bytes.subarray(0, index);
+    if (continuations + 1 < expected) return bytes.subarray(0, index);
+    return bytes;
+  }
+
+  // 响应体可能很大，按 UTF-8 编码字节读取上限内的完整字符，并及时取消多余的流。
+  async function readLimitedText(response, limitBytes) {
     if (!response.body || typeof response.body.getReader !== "function") return { text: "", truncated: false };
     const Decoder = globalThis.TextDecoder;
     if (!Decoder) return { text: "", truncated: false };
     const reader = response.body.getReader();
-    const decoder = new Decoder();
-    let text = "";
+    const chunks = [];
+    let totalBytes = 0;
     let truncated = false;
     try {
       while (true) {
         const { done, value } = await reader.read();
         if (done) break;
-        text += decoder.decode(value, { stream: true });
-        if (text.length > limit) {
-          text = text.slice(0, limit);
+        const part = value instanceof Uint8Array ? value : new Uint8Array(value);
+        if (totalBytes + part.byteLength > limitBytes) {
+          const remaining = Math.max(0, limitBytes - totalBytes);
+          if (remaining > 0) {
+            chunks.push(part.subarray(0, remaining));
+            totalBytes += remaining;
+          }
           truncated = true;
           break;
         }
+        chunks.push(part);
+        totalBytes += part.byteLength;
       }
-      if (!truncated) text += decoder.decode();
     } finally {
       // 取消剩余流即可，不等待取消完成，避免上游迟迟不响应时拖住结果记录。
       if (truncated) void reader.cancel().catch(() => {});
     }
+    const combined = new Uint8Array(totalBytes);
+    let offset = 0;
+    for (const chunk of chunks) {
+      combined.set(chunk, offset);
+      offset += chunk.byteLength;
+    }
+    const safeBytes = truncated ? trimIncompleteUtf8Tail(combined) : combined;
+    const text = new Decoder("utf-8").decode(safeBytes);
     return { text, truncated };
   }
 
   async function recordResponse(window, options) {
-    const { documentPath, method, url, status, statusText, headers, requestHeaders, response, durationMs } = options;
-    let parsedUrl;
-    try { parsedUrl = new URL(url, window.location.href); } catch { parsedUrl = null; }
+    const { documentPath, method, url, status, statusText, headers, requestHeaders, response, durationMs, spec, securityPolicy } = options;
+    const policy = securityPolicy || extractSecurityPolicy(spec);
+    const sanitized = sanitizeUrl(url, window, policy);
+    const rawRequestHeaders = Array.isArray(requestHeaders) ? requestHeaders : [];
+    const hadSensitiveRequestHeader = rawRequestHeaders.some(([name]) => isSensitiveHeader(name, policy));
+    const requestEntries = rawRequestHeaders.filter(([name]) => !isSensitiveHeader(name, policy));
+
+    const rawResponseHeaders = [];
+    if (headers?.forEach) headers.forEach((value, name) => rawResponseHeaders.push([name, value]));
+    const hadSensitiveResponseHeader = rawResponseHeaders.some(([name, value]) => {
+      if (isSensitiveHeader(name, policy)) return true;
+      if (/^cache-control$/i.test(String(name)) && /\b(?:no-store|private)\b/i.test(String(value))) return true;
+      return false;
+    });
+    const responseEntries = rawResponseHeaders.filter(([name]) => !isSensitiveHeader(name, policy));
+
+    let pathname = "";
+    try { pathname = new URL(url, window.location.href).pathname; } catch { pathname = ""; }
+    const requiresSecurity = operationHasSecurity(spec, method, pathname);
+    let bodyRedacted = hadSensitiveRequestHeader || sanitized.hasSensitiveQuery || hadSensitiveResponseHeader || requiresSecurity;
+
     const clone = typeof response?.clone === "function" ? response.clone() : null;
     if (!clone) return null;
-    const { text, truncated } = await readLimitedText(clone, MAX_BODY_CHARS);
-    const headerEntries = [];
-    if (headers?.forEach) headers.forEach((value, name) => headerEntries.push([name, value]));
-    const requestEntries = Array.isArray(requestHeaders) ? requestHeaders.filter(([name]) => !SENSITIVE_HEADER.test(String(name))) : [];
+
+    let text = "";
+    let truncated = false;
+    if (bodyRedacted) {
+      if (clone.body && typeof clone.body.cancel === "function") void clone.body.cancel().catch(() => {});
+    } else {
+      const read = await readLimitedText(clone, MAX_BODY_BYTES);
+      text = read.text;
+      truncated = read.truncated;
+      // 非认证响应的 JSON 中若出现显式 token/secret/password 等凭据字段，同样默认不持久化正文。
+      if (text && /^\s*[\[{]/.test(text)) {
+        try {
+          if (containsSensitivePayloadField(JSON.parse(text))) {
+            text = "";
+            truncated = false;
+            bodyRedacted = true;
+          }
+        } catch { /* 非有效 JSON 保持普通响应处理 */ }
+      }
+    }
+
     const record = {
       documentPath: documentPath || "",
       method: String(method || "GET").toUpperCase(),
-      url: parsedUrl ? parsedUrl.href : String(url || ""),
-      path: parsedUrl ? parsedUrl.pathname + parsedUrl.search : String(url || ""),
+      url: sanitized.url,
+      path: sanitized.path,
       status: Number(status) || 0,
       statusText: String(statusText || ""),
       durationMs: Math.max(0, Math.round(Number(durationMs) || 0)),
       savedAt: Date.now(),
       requestHeaders: requestEntries,
-      headers: headerEntries.filter(([name]) => !/^set-cookie$/i.test(name)),
+      headers: responseEntries,
       body: text,
-      truncated
+      truncated,
+      ...(bodyRedacted ? { bodyRedacted: true } : {})
     };
     addHistory(window, record);
     return record;
@@ -186,20 +377,22 @@
     return (headers || []).map(([name, value]) => `${name}: ${value}`).join("\n") || "无";
   }
 
-  // 响应体是 JSON 时按缩进展示；无法解析或非 JSON 内容保持原文。
+  // 响应体是 JSON 时按缩进展示；敏感响应未持久化时展示明确提示；非 JSON 保持原文。
   function formatBody(record) {
+    if (record.bodyRedacted) return "已省略：该请求包含认证信息或敏感响应，默认不持久化响应体。";
     const text = String(record.body || "");
     const contentType = (record.headers || []).find(([name]) => /^content-type$/i.test(name))?.[1] || "";
     if (!/json/i.test(contentType) && !/^\s*[\[{]/.test(text)) return text;
     try { return JSON.stringify(JSON.parse(text), null, 2); } catch { return text; }
   }
 
-  function create({ window, container, toolbarHost, documentPath, baseUrlState, headerState, defaultBaseUrl, allowedOrigins }) {
+  function create({ window, container, toolbarHost, documentPath, spec, baseUrlState, headerState, defaultBaseUrl, allowedOrigins }) {
     // 浏览器与 JSDOM 测试都通过传入的 window 访问文档对象。
     const document = window.document;
     const baseState = baseUrlState || { value: "" };
     const origins = allowedOrigins instanceof Set ? allowedOrigins : new Set([window.location.origin]);
     const fallbackBase = defaultBaseUrl || window.location.origin;
+    const securityPolicy = extractSecurityPolicy(spec);
     const instanceId = ++instanceSequence;
     cleanupLegacyResults(window);
     let switcher = null;
@@ -211,6 +404,7 @@
     let drawerTrigger = null;
     let escapeHandler = null;
     let operationField = null;
+    let baseUrlField = null;
     let openMenu = null;
     let documentClickHandler = null;
     let menuEscapeHandler = null;
@@ -272,18 +466,67 @@
       return Array.from(container.querySelectorAll(".opblock")).map((block) => {
         const method = (block.querySelector(".opblock-summary-method")?.textContent || "").trim().toUpperCase();
         const path = block.querySelector(".opblock-summary-path")?.dataset.path || "";
-        return method && path ? { block, method, path, key: `${method} ${path}` } : null;
+        const section = block.closest(".opblock-tag-section");
+        const tagNode = section?.querySelector(".opblock-tag");
+        const tag = (tagNode?.dataset?.tag || tagNode?.textContent || "").trim();
+        return method && path ? { block, method, path, tag, key: `${method} ${path}` } : null;
       }).filter(Boolean);
     }
 
-    function applySelection(key) {
-      selected = key;
-      // Swagger 可能在执行请求后重建接口节点，隐藏状态按当前 DOM 实时匹配。
-      for (const row of operationRows()) row.block.hidden = row.key !== key;
-      // 只显示包含当前接口的分组标题。
+    function uniqueOperations(rows) {
+      const byKey = new Map();
+      for (const row of rows) {
+        const existing = byKey.get(row.key);
+        if (existing) {
+          if (row.tag && !existing.tags.includes(row.tag)) existing.tags.push(row.tag);
+          continue;
+        }
+        byKey.set(row.key, {
+          key: row.key,
+          method: row.method,
+          path: row.path,
+          tags: row.tag ? [row.tag] : []
+        });
+      }
+      return Array.from(byKey.values());
+    }
+
+    function syncOperationVisibility() {
+      const rows = operationRows();
+      if (!rows.length) return;
+      if (!selected || !rows.some((row) => row.key === selected)) {
+        selected = rows[0].key;
+      }
+      // 同一逻辑操作属于多个标签时，只展示主调试入口，避免页面出现多个重复面板。
+      let shownPrimary = false;
+      for (const row of rows) {
+        const visible = row.key === selected && !shownPrimary;
+        if (visible) shownPrimary = true;
+        const shouldHide = !visible;
+        if (row.block.hidden !== shouldHide) row.block.hidden = shouldHide;
+      }
+      // 只显示包含当前可见接口的分组标题。
       container.querySelectorAll(".opblock-tag-section").forEach((section) => {
-        section.hidden = !Array.from(section.querySelectorAll(".opblock")).some((block) => !block.hidden);
+        const shouldHide = !Array.from(section.querySelectorAll(".opblock")).some((block) => !block.hidden);
+        if (section.hidden !== shouldHide) section.hidden = shouldHide;
       });
+    }
+
+    function syncOperationServerDefault() {
+      const activeOp = operations.find((item) => item.key === selected) || operations[0] || null;
+      const effectiveDefault = activeOp
+        ? resolveOperationDefaultBase(spec, activeOp.method, activeOp.path, window, fallbackBase)
+        : fallbackBase;
+      baseState.operation = activeOp ? { method: activeOp.method, path: activeOp.path, key: activeOp.key } : null;
+      baseState.operationDefaultBase = effectiveDefault;
+      baseUrlField?.__syncDefault?.(effectiveDefault);
+    }
+
+    function applySelection(key) {
+      const valid = operations.find((item) => item.key === key) || operations[0];
+      selected = valid ? valid.key : key;
+      syncOperationVisibility();
+      syncOperationServerDefault();
       operationField?.__sync?.();
     }
 
@@ -551,11 +794,18 @@
       error.className = "api-base-url__error";
       error.setAttribute("role", "alert");
 
-      // 上次保存的地址可能因合同变化不再被允许，初始化时静默回退到合同默认。
+      // 上次保存的地址可能因合同变化不再被允许，初始化时静默回退到当前操作默认服务器。
+      let currentDefaultBase = fallbackBase;
       const saved = normalizeBaseUrl(readStoredBaseUrl(window), window);
       if (saved && origins.has(new URL(saved).origin)) baseState.value = saved;
       else baseState.value = "";
-      input.value = baseState.value || fallbackBase;
+      input.value = baseState.value || currentDefaultBase;
+
+      const syncDefault = (nextDefault) => {
+        currentDefaultBase = nextDefault || fallbackBase;
+        input.placeholder = currentDefaultBase;
+        if (!baseState.value) input.value = currentDefaultBase;
+      };
 
       const renderHistoryMenu = () => {
         const values = [...new Set([baseState.value, ...readBaseUrlHistory(window)].filter(Boolean))].slice(0, MAX_BASE_URL_HISTORY);
@@ -588,6 +838,7 @@
         if (!raw) {
           baseState.value = "";
           persistBaseUrl(window, "");
+          input.placeholder = currentDefaultBase;
           return;
         }
         const normalized = normalizeBaseUrl(raw, window);
@@ -619,6 +870,7 @@
       control.append(input, historyTrigger, menu);
       row.append(control, apply);
       field.append(caption, row, error);
+      field.__syncDefault = syncDefault;
       return field;
     }
 
@@ -646,7 +898,18 @@
         item.className = "api-menu__item";
         item.setAttribute("role", "option");
         item.dataset.value = operation.key;
-        item.textContent = `${operation.method} ${operation.path}`;
+        if (operation.tags?.length) item.dataset.tags = operation.tags.join(", ");
+        const label = document.createElement("span");
+        label.className = "api-menu__label";
+        label.textContent = `${operation.method} ${operation.path}`;
+        item.append(label);
+        if (operation.tags?.length > 1) {
+          const tags = document.createElement("span");
+          tags.className = "api-menu__tags";
+          tags.textContent = ` [${operation.tags.join(", ")}]`;
+          item.append(tags);
+          item.title = `所属标签：${operation.tags.join(", ")}`;
+        }
         item.addEventListener("click", () => {
           applySelection(operation.key);
           closeOpenMenu();
@@ -657,6 +920,7 @@
       const sync = () => {
         const operation = operations.find((item) => item.key === selected) || operations[0];
         textNode.textContent = operation ? `${operation.method} ${operation.path}` : "选择接口";
+        trigger.title = operation?.tags?.length > 1 ? `所属标签：${operation.tags.join(", ")}` : "";
         for (const item of items) {
           const active = item.dataset.value === selected;
           item.classList.toggle("is-selected", active);
@@ -671,11 +935,12 @@
     }
 
     function build(rows) {
-      operations = rows;
+      operations = uniqueOperations(rows);
       switcher = document.createElement("div");
       switcher.className = "api-operation-switcher";
       operationField = buildOperationField();
-      switcher.append(operationField, buildBaseUrl());
+      baseUrlField = buildBaseUrl();
+      switcher.append(operationField, baseUrlField);
       if (headerState && headerTools?.createEditor) {
         headerEditor = headerTools.createEditor({ window, state: headerState });
         switcher.append(headerEditor.element);
@@ -699,8 +964,10 @@
         menuEscapeHandler = handleMenuEscape;
         document.addEventListener("click", documentClickHandler);
         document.addEventListener("keydown", menuEscapeHandler);
-        // Swagger UI 会在每次执行后重建摘要、响应体与按钮，观察并补充统一入口。
+        // Swagger UI 会在每次执行或状态更新后重建摘要、接口节点与响应体；幂等同步当前筛选与装饰。
         observer = new window.MutationObserver(() => {
+          syncOperationVisibility();
+          operationField?.__sync?.();
           injectSummaryActions();
           decorateResponseBlocks();
           decorateMicrolightBlocks();
@@ -734,6 +1001,7 @@
       headerEditor = null;
       switcher?.remove();
       switcher = null;
+      baseUrlField = null;
       operations = [];
       selected = "";
     }
@@ -742,12 +1010,23 @@
       start,
       unmount,
       recordResponse: async (payload) => {
-        const record = await recordResponse(window, payload);
+        const record = await recordResponse(window, { spec, securityPolicy, ...payload });
         if (drawer && !drawer.root.hidden) renderHistoryList();
         return record;
       }
     };
   }
 
-  return { create, recordResponse, readHistory, addHistory, clearHistory, HISTORY_STORAGE_KEY, MAX_BODY_CHARS };
+  return {
+    create,
+    recordResponse,
+    readHistory,
+    addHistory,
+    clearHistory,
+    extractSecurityPolicy,
+    HISTORY_STORAGE_KEY,
+    MAX_BODY_BYTES,
+    MAX_BODY_CHARS,
+    MAX_TOTAL_BYTES
+  };
 });

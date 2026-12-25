@@ -92,29 +92,50 @@
     return "";
   }
 
-  function toRequestHeaders(entries) {
-    const result = [];
-    let total = 0;
+  function evaluateEntries(entries) {
+    const headers = [];
+    const overBudgetIds = new Set();
+    const reasonById = new Map();
+    let totalBytes = 0;
     for (const entry of entries || []) {
-      if (!entry || entry.enabled === false || validateEntry(entry)) continue;
-      const name = String(entry.name);
-      const value = String(entry.value);
+      if (!entry || entry.enabled === false) continue;
+      const name = String(entry.name ?? "");
+      const value = String(entry.value ?? "");
+      // 尚未填写名称的占位空行不参与发送，也不计入有效数量。
+      if (!name.trim()) continue;
+      if (validateEntry(entry)) continue;
       const lower = name.toLowerCase();
       const bytes = name.length + value.length + 2;
-      const existingIndex = result.findIndex((item) => item.name.toLowerCase() === lower);
+      const existingIndex = headers.findIndex((item) => item.name.toLowerCase() === lower);
       if (existingIndex >= 0) {
-        const previous = result[existingIndex];
+        const previous = headers[existingIndex];
         const previousBytes = previous.name.length + previous.value.length + 2;
-        if (total - previousBytes + bytes > MAX_TOTAL_BYTES) continue;
-        total = total - previousBytes + bytes;
-        result[existingIndex] = { name, value };
+        if (totalBytes - previousBytes + bytes > MAX_TOTAL_BYTES) {
+          if (entry.id) {
+            overBudgetIds.add(entry.id);
+            reasonById.set(entry.id, "超出请求头总大小限制（12 KiB），该请求头不会发送");
+          }
+          continue;
+        }
+        totalBytes = totalBytes - previousBytes + bytes;
+        headers[existingIndex] = { name, value };
         continue;
       }
-      if (total + bytes > MAX_TOTAL_BYTES) continue;
-      total += bytes;
-      result.push({ name, value });
+      if (totalBytes + bytes > MAX_TOTAL_BYTES) {
+        if (entry.id) {
+          overBudgetIds.add(entry.id);
+          reasonById.set(entry.id, "超出请求头总大小限制（12 KiB），该请求头不会发送");
+        }
+        continue;
+      }
+      totalBytes += bytes;
+      headers.push({ name, value });
     }
-    return result;
+    return { headers, totalBytes, overBudgetIds, reasonById };
+  }
+
+  function toRequestHeaders(entries) {
+    return evaluateEntries(entries).headers;
   }
 
   function toPlainHeaders(source) {
@@ -165,6 +186,21 @@
     const headers = mergeHeaders(sourceHeaders, entries);
     if (typeof request?.set === "function") return request.set("headers", headers);
     return { ...(request || {}), headers };
+  }
+
+  function replaceRequestHeaders(request, baseHeaders, entries) {
+    const merged = mergeHeaders(baseHeaders, entries);
+    const sourceHeaders = typeof request?.get === "function" ? request.get("headers") : request?.headers;
+    if (isImmutableHeaders(sourceHeaders)) {
+      let headers = typeof sourceHeaders.clear === "function"
+        ? sourceHeaders.clear()
+        : sourceHeaders.keySeq().toArray().reduce((current, key) => current.delete(key), sourceHeaders);
+      for (const [name, value] of Object.entries(merged)) headers = headers.set(name, value);
+      if (typeof request?.set === "function") return request.set("headers", headers);
+      return { ...(request || {}), headers };
+    }
+    if (typeof request?.set === "function") return request.set("headers", merged);
+    return { ...(request || {}), headers: merged };
   }
 
   function createState({ window, documentPath } = {}) {
@@ -251,6 +287,11 @@
     notice.className = "api-headers__notice";
     notice.textContent = "请求头会附加到当前文档的所有调试请求，并保存在当前浏览器会话；关闭标签页后自动清除，请勿在公共设备上填写认证信息。同名请求头以这里配置的值为准，请求示例会包含这里的值。";
 
+    const budgetNotice = document.createElement("p");
+    budgetNotice.className = "api-headers__budget-error";
+    budgetNotice.setAttribute("role", "alert");
+    budgetNotice.hidden = true;
+
     const list = document.createElement("div");
     list.className = "api-headers__list";
 
@@ -277,9 +318,13 @@
     actions.append(clearButton);
 
     const countNode = toggle.querySelector(".api-headers__count");
+    let rowSyncs = [];
+    let latestEvaluation = evaluateEntries(state.entries);
 
     function refreshSummary() {
-      const count = toRequestHeaders(state.entries).length;
+      latestEvaluation = evaluateEntries(state.entries);
+      const count = latestEvaluation.headers.length;
+      const skipped = latestEvaluation.overBudgetIds.size;
       countNode.textContent = String(count);
       countNode.hidden = false;
       toggle.setAttribute("aria-label", count ? `配置请求头，已启用 ${count} 条` : "配置请求头");
@@ -287,6 +332,11 @@
       const atLimit = state.entries.length >= MAX_HEADERS;
       addButton.disabled = atLimit;
       addButton.title = atLimit ? `最多 ${MAX_HEADERS} 条请求头` : "";
+      budgetNotice.hidden = skipped === 0;
+      budgetNotice.textContent = skipped > 0
+        ? `有 ${skipped} 条已启用的请求头超出 12 KiB 总大小限制，不会随请求发送。`
+        : "";
+      for (const syncRow of rowSyncs) syncRow(latestEvaluation);
     }
 
     function focusRow(id, field = "name") {
@@ -340,9 +390,11 @@
       error.setAttribute("role", "alert");
       error.hidden = true;
 
-      const sync = () => {
-        const message = validateEntry(entry);
+      const sync = (evaluation = latestEvaluation) => {
+        const message = validateEntry(entry) || evaluation?.reasonById?.get(entry.id) || "";
+        const overBudget = Boolean(evaluation?.overBudgetIds?.has(entry.id));
         row.classList.toggle("is-invalid", Boolean(message));
+        row.classList.toggle("is-over-budget", overBudget);
         error.hidden = !message;
         error.textContent = message;
         name.setAttribute("aria-invalid", String(Boolean(message)));
@@ -356,15 +408,12 @@
 
       name.addEventListener("input", () => {
         state.updateEntry(entry.id, { name: name.value });
-        sync();
       });
       value.addEventListener("input", () => {
         state.updateEntry(entry.id, { value: value.value });
-        sync();
       });
       enabled.addEventListener("change", () => {
         state.updateEntry(entry.id, { enabled: enabled.checked });
-        sync();
       });
       reveal.addEventListener("click", () => {
         value.type = value.type === "password" ? "text" : "password";
@@ -378,12 +427,14 @@
       });
 
       row.append(enableWrap, fields, reveal, remove, error);
-      sync();
+      rowSyncs.push(sync);
+      sync(latestEvaluation);
       return row;
     }
 
     function renderRows() {
       list.replaceChildren();
+      rowSyncs = [];
       if (!state.entries.length) {
         const empty = document.createElement("p");
         empty.className = "api-headers__empty";
@@ -435,7 +486,7 @@
 
     const unsubscribe = state.subscribe(refreshSummary);
     element.append(label, toggle, panel);
-    panel.append(notice, list, actions);
+    panel.append(notice, budgetNotice, list, actions);
     renderRows();
 
     return {
@@ -464,8 +515,11 @@
     createState,
     createEditor,
     validateEntry,
+    evaluateEntries,
     toRequestHeaders,
+    toPlainHeaders,
     mergeHeaders,
-    mergeRequestHeaders
+    mergeRequestHeaders,
+    replaceRequestHeaders
   };
 });

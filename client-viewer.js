@@ -224,8 +224,20 @@
   }
 
   function downloadName(value, fallback) {
+    const raw = String(value || "").trim();
+    if (!raw || /^(?:data:|blob:)/i.test(raw)) return fallback;
     try {
-      const name = decodeURIComponent(new URL(value, root.location.href).pathname.split("/").pop() || "");
+      const parsed = new URL(raw, root.location.href);
+      // 动态站资源通过 /api/asset?path=... 或 /api/download?path=...（含子路径前缀）提供，取 path 参数的末段文件名。
+      if (parsed.origin === root.location.origin && /(?:^|\/)api\/(?:asset|download)$/.test(parsed.pathname)) {
+        const assetPath = parsed.searchParams.get("path") || "";
+        if (assetPath) {
+          const normalized = assetPath.replace(/\\/g, "/").split(/[?#]/)[0];
+          const baseName = normalized.split("/").filter(Boolean).pop() || "";
+          if (baseName) return baseName;
+        }
+      }
+      const name = decodeURIComponent(parsed.pathname.split("/").filter(Boolean).pop() || "");
       return name || fallback;
     } catch { return fallback; }
   }
@@ -374,8 +386,13 @@
     trigger = null;
   }
 
+  function isLinkedImage(image) {
+    return Boolean(image?.closest?.("a[href]"));
+  }
+
   function openImages(image) {
-    const images = Array.from(root.document.querySelectorAll(".markdown-body img")).filter((item) => item.currentSrc || item.src);
+    const images = Array.from(root.document.querySelectorAll(".markdown-body img"))
+      .filter((item) => !isLinkedImage(item) && (item.currentSrc || item.src));
     const index = images.indexOf(image);
     open({ type: "image", images, index: index >= 0 ? index : 0, title: image.alt || "图片预览", trigger: image });
   }
@@ -393,9 +410,14 @@
   function enhance(article) {
     if (!article) return;
     for (const image of article.querySelectorAll(".markdown-body img")) {
+      // 带链接的图片遵循作者定义的链接导航，不劫持为查看器按钮。
+      if (isLinkedImage(image)) continue;
       image.classList.add("is-zoomable");
-      // 图片本身不进入 Tab 顺序，但关闭查看器后可以把焦点归还给触发图片。
-      image.tabIndex = -1;
+      // 普通图片提供可进入 Tab 顺序的键盘预览入口，关闭后焦点回到原图片。
+      image.tabIndex = 0;
+      image.setAttribute("role", "button");
+      const alt = (image.getAttribute("alt") || "").trim();
+      image.setAttribute("aria-label", alt ? `预览图片：${alt}` : "预览图片");
     }
     for (const block of article.querySelectorAll(".markdown-body .code-block")) {
       const header = block.querySelector(".code-header");
@@ -433,6 +455,7 @@
   root.document.addEventListener("click", (event) => {
     const image = event.target.closest?.(".markdown-body img");
     if (image) {
+      if (isLinkedImage(image)) return;
       event.preventDefault();
       openImages(image);
       return;
@@ -447,6 +470,14 @@
         openMermaid(svg, event.target);
       }
     }
+  });
+
+  root.document.addEventListener("keydown", (event) => {
+    if (event.key !== "Enter" && event.key !== " ") return;
+    const image = event.target?.matches?.(".markdown-body img.is-zoomable") ? event.target : null;
+    if (!image || isLinkedImage(image)) return;
+    event.preventDefault();
+    openImages(image);
   });
 
   return { enhance, close };

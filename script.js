@@ -57,10 +57,10 @@
   const searchResults = $("#search-results");
   const toastRegion = $(".toast-region");
   const createNavigation = window.DocsKitNavigation || (typeof require === "function" ? require("./client-navigation.js") : null);
-  const navigation = createNavigation({ state, window, document, docUrl, staticBuildData, staticUrl, iconSvg, copyTextToClipboard, showToast });
+  const navigation = createNavigation({ state, window, document, docUrl, staticBuildData, staticUrl, runtimeUrl, iconSvg, copyTextToClipboard, showToast });
   const { renderSidebar, renderBreadcrumb, renderToc, observeHeadings, scrollToHash, setActiveNav, setGroupExpanded, collapseSiblingGroups, toggleSidebar } = navigation;
   const createSearch = window.DocsKitSearchUI || (typeof require === "function" ? require("./client-search.js") : null);
-  const { openSearch, closeSearch } = createSearch({ state, window, document, docUrl, iconSvg, escapeHtml, requestJson, staticBuildData, staticUrl, createAbortController, loadDocument, beforeOpen: () => { navigation.closeMenus(); toggleSidebar(false); } });
+  const { openSearch, closeSearch } = createSearch({ state, window, document, docUrl, iconSvg, escapeHtml, requestJson, staticBuildData, staticUrl, runtimeUrl, createAbortController, loadDocument, beforeOpen: () => { navigation.closeMenus(); toggleSidebar(false); } });
 
   const ICON_PATHS = {
     "file-text": '<path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8Z"/><path d="M14 2v6h6M8 13h8M8 17h6"/>',
@@ -199,6 +199,25 @@
   // 独立客户端模块（查找、收藏、阅读设置、媒体查看器）通过该全局函数复用同一套图标。
   window.iconSvg = iconSvg;
 
+  function normalizeUrlPathname(value) {
+    const raw = String(value || "/").replace(/\\/g, "/");
+    const withSlash = raw.startsWith("/") ? raw : `/${raw}`;
+    try {
+      return new URL(withSlash, "http://localhost").pathname.replace(/%[0-9a-fA-F]{2}/g, (hex) => hex.toUpperCase());
+    } catch {
+      return withSlash;
+    }
+  }
+
+  function normalizeBaseUrl(rawBase) {
+    const trimmed = String(rawBase || "/").trim();
+    if (!trimmed || trimmed === "/") return "/";
+    const cleaned = `/${trimmed.replace(/^\/+|\/+$/g, "")}/`;
+    if (cleaned === "//") return "/";
+    const serialized = normalizeUrlPathname(cleaned);
+    return serialized.endsWith("/") ? serialized : `${serialized}/`;
+  }
+
   function encodeStaticPath(value) {
     return String(value || "").replace(/\\/g, "/").split("/").filter(Boolean).map((segment) => encodeURIComponent(segment)).join("/");
   }
@@ -208,10 +227,31 @@
     return state.staticBuild && typeof state.staticBuild === "object" ? state.staticBuild : null;
   }
 
+  function dynamicBasePath() {
+    const build = staticBuildData();
+    if (build) return normalizeBaseUrl(build.base);
+    const metaBase = document.head?.querySelector('meta[name="docskit-base"]')?.getAttribute("content");
+    if (typeof metaBase === "string" && metaBase.trim()) return normalizeBaseUrl(metaBase);
+    if (state.config?.site?.url) {
+      try {
+        const configured = normalizeBaseUrl(new URL(state.config.site.url).pathname || "/");
+        if (configured !== "/") {
+          const current = normalizeUrlPathname(window.location.pathname || "/");
+          if (current === configured.slice(0, -1) || current.startsWith(configured)) return configured;
+        }
+      } catch { /* 无效站点地址回退根路径 */ }
+    }
+    return "/";
+  }
+
+  function runtimeUrl(relativePath) {
+    const base = dynamicBasePath();
+    return `${base}${String(relativePath || "").replace(/^\/+/, "")}`;
+  }
+
   function staticUrl(relativePath) {
     const build = staticBuildData();
-    const rawBase = String(build?.base || "/").trim();
-    const base = rawBase === "/" ? "/" : `/${rawBase.replace(/^\/+|\/+$/g, "")}/`;
+    const base = normalizeBaseUrl(build?.base);
     const encodedPath = encodeStaticPath(relativePath);
     return `${base}${encodedPath}`;
   }
@@ -223,16 +263,23 @@
   function staticDocumentPathFromLocation() {
     const build = staticBuildData();
     if (!build || !build.routeDocuments || typeof build.routeDocuments !== "object") return "";
-    return String(build.routeDocuments[window.location.pathname] || "");
+    const pathname = window.location.pathname || "/";
+    if (Object.hasOwn(build.routeDocuments, pathname)) return String(build.routeDocuments[pathname] || "");
+    const canonical = normalizeUrlPathname(pathname);
+    if (Object.hasOwn(build.routeDocuments, canonical)) return String(build.routeDocuments[canonical] || "");
+    for (const [routeKey, documentPath] of Object.entries(build.routeDocuments)) {
+      if (normalizeUrlPathname(routeKey) === canonical) return String(documentPath || "");
+    }
+    return "";
   }
 
   function docUrl(relativePath, hashValue) {
     const hash = String(hashValue || "");
     const build = staticBuildData();
     const staticPath = build?.documentUrls?.[relativePath];
-    const target = staticPath || staticUrl(`${String(relativePath || "").replace(/\.(?:md|markdown)$/i, "")}.html`);
+    const target = staticPath ? normalizeUrlPathname(staticPath) : staticUrl(`${String(relativePath || "").replace(/\.(?:md|markdown)$/i, "")}.html`);
     const suffix = hash ? (hash.startsWith("#") ? hash : `#${hash}`) : "";
-    return build ? `${target}${suffix}` : `/?doc=${encodeURIComponent(relativePath)}${suffix}`;
+    return build ? `${target}${suffix}` : `${runtimeUrl("")}?doc=${encodeURIComponent(relativePath)}${suffix}`;
   }
 
   function syncThemeButton(button = $('[data-action="toggle-theme"]')) {
@@ -386,7 +433,7 @@
     if (!source) return "";
     if (/^(https?:|data:|blob:|\/\/|\/)/i.test(source)) return source;
     if (staticBuildData()) return staticUrl(`assets/${source}`);
-    return `/api/asset?path=${encodeURIComponent(source)}`;
+    return runtimeUrl(`api/asset?path=${encodeURIComponent(source)}`);
   }
 
   function setMeta(attribute, name, value) {
@@ -406,8 +453,15 @@
     const source = mediaUrl(configured.source);
     if (source) favicon.setAttribute("href", source);
     else favicon.removeAttribute("href");
-    if (configured.source) favicon.setAttribute("type", configured.source.toLowerCase().endsWith(".ico") ? "image/x-icon" : "image/png");
+    const pathPart = configured.source.trim().split(/[?#]/)[0].toLowerCase();
+    if (configured.source) favicon.setAttribute("type", pathPart.endsWith(".ico") ? "image/x-icon" : "image/png");
     else favicon.removeAttribute("type");
+  }
+
+  function removeMeta(attribute, name) {
+    Array.from(document.head.querySelectorAll("meta"))
+      .filter((item) => item.getAttribute(attribute) === name)
+      .forEach((item) => item.remove());
   }
 
   function renderSeo(documentData) {
@@ -426,7 +480,8 @@
     setMeta("name", "keywords", keywords);
     setMeta("name", "author", seo.author || "");
     setMeta("name", "robots", seo.robots || "index,follow");
-    setMeta("name", "theme-color", seo.themeColor || "");
+    if (seo.themeColor) setMeta("name", "theme-color", seo.themeColor);
+    else removeMeta("name", "theme-color");
     setMeta("property", "og:title", pageTitle);
     setMeta("property", "og:description", description);
     setMeta("property", "og:type", documentData ? "article" : "website");
@@ -461,9 +516,24 @@
 
   function renderHealth(health) {
     const status = $("#site-status");
-    const degraded = [health?.index?.status, health?.configuration?.status].includes("degraded");
+    const degraded = [health?.index?.status, health?.configuration?.status, health?.publish?.status].includes("degraded");
     status.hidden = !degraded;
     status.textContent = degraded ? "内容更新暂时延迟，当前展示最近可用内容。稍后刷新可获取最新版本。" : "";
+  }
+
+  function syncSiteScope() {
+    let scope = "/";
+    const staticBase = staticBuildData()?.base;
+    if (typeof staticBase === "string" && staticBase.trim()) {
+      scope = normalizeBaseUrl(staticBase);
+    } else if (state.config?.site?.url) {
+      try { scope = normalizeBaseUrl(new URL(state.config.site.url).pathname || "/"); } catch { scope = "/"; }
+    } else {
+      scope = dynamicBasePath();
+    }
+    window.DocsKitSiteScope = scope;
+    window.DocsKitAnnotation?.setSiteScope?.(scope);
+    window.DocsKitLibrary?.setSiteScope?.(scope);
   }
 
   function appendFooterItem(container, value, fallbackLabel) {
@@ -570,7 +640,7 @@
     const brandName = $(".brand-name");
     const brandMark = $(".brand-mark");
     const brandLogo = $("#brand-logo");
-    $(".brand").href = staticBuildData() ? staticUrl("") : "/";
+    $(".brand").href = staticBuildData() ? staticUrl("") : runtimeUrl("");
     brandName.innerHTML = `${escapeHtml(brand.name)}${brand.accent ? `<span>${escapeHtml(brand.accent)}</span>` : ""}`;
     $("#brand-context").textContent = site.context || "文档";
     const logo = imageConfig(site.logo);
@@ -634,10 +704,10 @@
   function llmToolOptions() {
     const build = staticBuildData();
     return {
-      llmsUrl: build?.llmsUrl || (build ? staticUrl("llms.txt") : "/llms.txt"),
-      llmsFullUrl: build?.llmsFullUrl || (build ? staticUrl("llms-full.txt") : "/llms-full.txt"),
-      skillInstallUrl: build ? staticUrl("skills/install.md") : "/skills/install.md",
-      skillArchiveUrl: build ? staticUrl("docskit-doc-writing.zip") : "/docskit-doc-writing.zip"
+      llmsUrl: build?.llmsUrl || (build ? staticUrl("llms.txt") : (state.bootstrapUrls?.llmsUrl || runtimeUrl("llms.txt"))),
+      llmsFullUrl: build?.llmsFullUrl || (build ? staticUrl("llms-full.txt") : (state.bootstrapUrls?.llmsFullUrl || runtimeUrl("llms-full.txt"))),
+      skillInstallUrl: build ? staticUrl("skills/install.md") : runtimeUrl("skills/install.md"),
+      skillArchiveUrl: build ? staticUrl("docskit-doc-writing.zip") : runtimeUrl("docskit-doc-writing.zip")
     };
   }
 
@@ -696,7 +766,7 @@
     if (state.mermaidPromise) return state.mermaidPromise;
     state.mermaidPromise = new Promise((resolve, reject) => {
       const script = document.createElement("script");
-      script.src = staticBuildData() ? staticUrl("vendor/mermaid.min.js") : "/vendor/mermaid.min.js";
+      script.src = staticBuildData() ? staticUrl("vendor/mermaid.min.js") : runtimeUrl("vendor/mermaid.min.js");
       script.onload = () => window.mermaid ? resolve(window.mermaid) : reject(new Error("Mermaid 加载失败"));
       script.onerror = () => reject(new Error("Mermaid 加载失败"));
       document.head.appendChild(script);
@@ -736,7 +806,7 @@
     if (state.hljsPromise) return state.hljsPromise;
     state.hljsPromise = new Promise((resolve, reject) => {
       const script = document.createElement("script");
-      script.src = staticBuildData() ? staticUrl("vendor/highlight.min.js") : "/vendor/highlight.min.js";
+      script.src = staticBuildData() ? staticUrl("vendor/highlight.min.js") : runtimeUrl("vendor/highlight.min.js");
       script.onload = () => window.hljs ? resolve(window.hljs) : reject(new Error("highlight.js 加载失败"));
       script.onerror = () => reject(new Error("highlight.js 加载失败"));
       document.head.appendChild(script);
@@ -792,6 +862,17 @@
     clone.querySelectorAll(".annotation-highlight").forEach((mark) => {
       mark.parentNode?.replaceChild(document.createTextNode(mark.textContent || ""), mark);
     });
+    // 离线 HTML 不依赖外部 KaTeX CSS：将 KaTeX 双层结构转换为单一标准 MathML 表示，避免公式重复或结构失真。
+    clone.querySelectorAll(".katex-display, .katex").forEach((container) => {
+      if (!clone.contains(container)) return;
+      const math = container.querySelector(".katex-mathml math");
+      if (!math) return;
+      const mathClone = math.cloneNode(true);
+      if (container.classList.contains("katex-display") || container.closest(".markdown-math--block")) {
+        mathClone.setAttribute("display", "block");
+      }
+      container.replaceWith(mathClone);
+    });
     // 代码组只保留当前可见面板，避免离线文件依赖切换脚本。
     clone.querySelectorAll('[role="tablist"]').forEach((element) => element.remove());
     clone.querySelectorAll('[role="tabpanel"][hidden]').forEach((element) => element.remove());
@@ -842,6 +923,11 @@ img, video { max-width: 100%; height: auto; border-radius: 6px; }
 blockquote { margin: 18px 0; padding: 10px 16px; color: #374151; background: #f8fafc; border-left: 3px solid #93c5fd; }
 code { padding: 2px 5px; color: #1d4ed8; font-family: ui-monospace, Consolas, monospace; font-size: .9em; background: #f3f4f6; border-radius: 4px; }
 pre code { padding: 0; color: inherit; font: inherit; background: transparent; }
+.markdown-math--inline { display: inline; }
+.markdown-math--block { display: block; margin: 18px 0; padding: 12px 16px; overflow-x: auto; text-align: center; }
+.code-block .markdown-math--block { margin: 0; padding: 18px; color: #e5e7eb; background: #0f172a; }
+math { font-family: "Cambria Math", "STIX Two Math", "Latin Modern Math", serif; font-size: 1.05em; }
+math[display="block"] { display: block; margin: 0 auto; }
 .copy-button { display: none; }`;
     const html = `<!doctype html>
 <html lang="zh-CN">
@@ -902,7 +988,7 @@ pre code { padding: 0; color: inherit; font: inherit; background: transparent; }
 
   function mountApiReference(container, reference) {
     Promise.resolve().then(() => {
-      if (container.isConnected) return window.DocsKitApi.mount(container, reference, { base: staticBuildData()?.base || "/", theme: body.dataset.theme, proxy: state.config.api?.proxy || null, documentPath: state.currentPath });
+      if (container.isConnected) return window.DocsKitApi.mount(container, reference, { base: staticBuildData() ? normalizeBaseUrl(staticBuildData().base) : dynamicBasePath(), theme: body.dataset.theme, proxy: state.config.api?.proxy || null, documentPath: state.currentPath });
     }).catch(() => {
       if (!container.isConnected) return;
       container.innerHTML = '<p role="status">API 参考暂时无法加载，正文仍可正常阅读。</p><button class="button button--secondary" type="button">重新加载</button>';
@@ -942,7 +1028,7 @@ pre code { padding: 0; color: inherit; font: inherit; background: transparent; }
     const title = error.status === 404 ? "找不到文档" : request.bootstrap ? "文档站点暂时无法加载" : "文档暂时无法加载";
     const article = $("#doc-content");
     article.setAttribute("aria-busy", "false");
-    article.innerHTML = `<section class="doc-section document-error" role="status"><h1>${title}</h1><p>${escapeHtml(error.message || "请检查网络连接后重试。")}</p><div class="document-error__actions"><button class="button button--primary" type="button" data-action="retry-document">重试</button><a class="button button--secondary" href="${escapeHtml(staticBuildData() ? staticUrl("") : "/")}">返回首页</a><button class="button button--secondary" type="button" data-action="open-search">搜索文档</button></div></section>`;
+    article.innerHTML = `<section class="doc-section document-error" role="status"><h1>${title}</h1><p>${escapeHtml(error.message || "请检查网络连接后重试。")}</p><div class="document-error__actions"><button class="button button--primary" type="button" data-action="retry-document">重试</button><a class="button button--secondary" href="${escapeHtml(staticBuildData() ? staticUrl("") : runtimeUrl(""))}">返回首页</a><button class="button button--secondary" type="button" data-action="open-search">搜索文档</button></div></section>`;
     if (window.innerWidth <= 680) toggleSidebar(false);
   }
 
@@ -979,7 +1065,7 @@ pre code { padding: 0; color: inherit; font: inherit; background: transparent; }
     try {
       const endpoint = staticBuildData()
         ? staticDocumentDataUrl(pathValue)
-        : `/api/document?path=${encodeURIComponent(pathValue)}`;
+        : runtimeUrl(`api/document?path=${encodeURIComponent(pathValue)}`);
       const documentData = await requestJson(endpoint, controller ? { signal: controller.signal } : {});
       if (requestId !== state.documentRequestId) return;
       rememberDocument(documentData);
@@ -1016,6 +1102,9 @@ pre code { padding: 0; color: inherit; font: inherit; background: transparent; }
         const failed = state.failedDocument;
         if (failed.bootstrap) window.location.reload();
         else loadDocument(failed.pathValue, failed.pushState, failed.hashValue);
+      }
+      if (action === "retry-bootstrap" && state.degradedBootstrap) {
+        void retryStaticBootstrap();
       }
     }
 
@@ -1078,12 +1167,126 @@ pre code { padding: 0; color: inherit; font: inherit; background: transparent; }
 
   window.addEventListener("popstate", (event) => {
     const pathValue = new URLSearchParams(window.location.search).get("doc") || (staticBuildData() ? staticDocumentPathFromLocation() : state.defaultPath);
-    if (pathValue === state.currentPath && !state.failedDocument) navigation.restoreReadingPosition(event.state?.docskitScroll, window.location.hash);
-    else loadDocument(pathValue, false, window.location.hash, event.state?.docskitScroll);
+    if (pathValue === state.currentPath && !state.failedDocument) {
+      // 即使目标路径与当前记录路径相同，也必须撤销尚未完成的跨文档跳转并恢复目标文档。
+      const pendingNavigation = Boolean(state.documentAbortController) || $("#doc-content")?.getAttribute("aria-busy") === "true";
+      if (pendingNavigation) {
+        state.documentRequestId += 1;
+        if (state.documentAbortController) {
+          state.documentAbortController.abort();
+          state.documentAbortController = null;
+        }
+        if (state.currentDocument && state.currentDocument.path === pathValue) {
+          renderDocument(state.currentDocument, event.state?.docskitScroll);
+          return;
+        }
+        loadDocument(pathValue, false, window.location.hash, event.state?.docskitScroll);
+        return;
+      }
+      navigation.restoreReadingPosition(event.state?.docskitScroll, window.location.hash);
+    } else {
+      loadDocument(pathValue, false, window.location.hash, event.state?.docskitScroll);
+    }
   });
 
   // 收藏/最近浏览等模块通过该入口复用站内导航。
   window.DocsKitNavigate = (path, hash = "") => loadDocument(path, true, hash);
+
+  function expectedStaticOutputPath(documentPath) {
+    const normalized = String(documentPath || "").replace(/\\/g, "/").replace(/^\/+/, "");
+    const withoutExtension = normalized.replace(/\.(?:md|markdown)$/i, "");
+    const candidate = `${withoutExtension}.html`;
+    return candidate.toLowerCase() === "index.html" ? `${normalized}.html` : candidate;
+  }
+
+  function hasValidEmbeddedStaticDocument(payload) {
+    const doc = payload?.currentDocument;
+    if (!doc || typeof doc !== "object" || typeof doc.path !== "string" || !doc.path.trim() || typeof doc.html !== "string") {
+      return false;
+    }
+    const normalizedBase = normalizeBaseUrl(staticBuildData()?.base || "/");
+    const currentPathname = normalizeUrlPathname(window.location.pathname || "/");
+    if (!currentPathname.startsWith(normalizedBase)) return false;
+    const encodedRelative = currentPathname.slice(normalizedBase.length);
+    let relative = encodedRelative;
+    try { relative = decodeURIComponent(encodedRelative); } catch { /* 保留原始路径 */ }
+    if (relative === "" || relative === "index.html") {
+      const expectedHome = payload.defaultPath || payload.currentPath || doc.path;
+      return doc.path === expectedHome;
+    }
+    return relative.toLowerCase() === expectedStaticOutputPath(doc.path).toLowerCase();
+  }
+
+  function renderDegradedBootstrapNotice() {
+    const status = $("#site-status");
+    if (!status) return;
+    status.hidden = false;
+    status.replaceChildren();
+    const message = document.createElement("span");
+    message.textContent = "共享导航数据暂时无法加载，当前正文仍可阅读；侧边栏导航、全站搜索与站点配置暂不可用。 ";
+    const retry = document.createElement("button");
+    retry.type = "button";
+    retry.className = "button button--secondary";
+    retry.dataset.action = "retry-bootstrap";
+    retry.textContent = "重试加载导航";
+    status.append(message, retry);
+  }
+
+  async function applyBootstrapPayload(payload, { skipCurrentRender = false } = {}) {
+    state.config = payload.config || {};
+    state.bootstrapUrls = { llmsUrl: payload.llmsUrl || "", llmsFullUrl: payload.llmsFullUrl || "" };
+    state.tree = payload.tree || [];
+    state.documents = payload.documents || [];
+    state.defaultPath = payload.defaultPath || "";
+    syncSiteScope();
+    renderHealth(payload.health);
+    applyThemeColor(state.config.site?.themeColor);
+    renderBrand();
+    renderTopbar();
+    renderSidebar();
+    renderSiteFooter();
+    if (skipCurrentRender && state.currentDocument) {
+      setActiveNav(state.currentDocument.path);
+      navigation.renderReadingTools(state.currentDocument);
+      window.DocsKitAnnotation?.renderActions?.($("#page-actions"), state.currentDocument.path);
+      renderSeo(state.currentDocument);
+      return;
+    }
+    const requestedPath = new URLSearchParams(window.location.search).get("doc") || (staticBuildData() ? staticDocumentPathFromLocation() : state.defaultPath) || payload.currentPath || state.defaultPath;
+    const currentDocument = payload.currentDocument && payload.currentDocument.path === requestedPath ? payload.currentDocument : null;
+    if (currentDocument) {
+      state.currentPath = currentDocument.path;
+      renderDocument(currentDocument, window.history.state?.docskitScroll);
+    } else if (requestedPath) {
+      await loadDocument(requestedPath, false, window.location.hash, window.history.state?.docskitScroll);
+    } else {
+      renderEmptyDocument("把 .md 文件放入配置的文档目录，然后刷新页面。");
+    }
+  }
+
+  async function retryStaticBootstrap() {
+    if (!state.degradedBootstrap) return;
+    const { payload } = state.degradedBootstrap;
+    const bootstrapPath = state.staticBuild?.bootstrapUrl || "bootstrap.json";
+    try {
+      const bootstrapPayload = await requestJson(staticUrl(bootstrapPath));
+      const pageBuild = state.staticBuild || {};
+      state.staticBuild = { ...(bootstrapPayload.staticBuild || {}), ...pageBuild };
+      state.degradedBootstrap = null;
+      const merged = {
+        ...bootstrapPayload,
+        ...payload,
+        config: payload.config || bootstrapPayload.config,
+        tree: Array.isArray(payload.tree) ? payload.tree : bootstrapPayload.tree,
+        documents: Array.isArray(payload.documents) ? payload.documents : bootstrapPayload.documents,
+        defaultPath: payload.defaultPath || bootstrapPayload.defaultPath
+      };
+      await applyBootstrapPayload(merged, { skipCurrentRender: true });
+    } catch (error) {
+      renderDegradedBootstrapNotice();
+      showToast(error.message || "共享导航数据仍无法加载", "error");
+    }
+  }
 
   (async function bootstrap() {
     initializeTheme();
@@ -1098,43 +1301,40 @@ pre code { padding: 0; color: inherit; font: inherit; background: transparent; }
           throw new Error("静态页面数据损坏");
         }
         state.staticBuild = payload.staticBuild || null;
+        syncSiteScope();
         if (!Array.isArray(payload.tree) || !Array.isArray(payload.documents)) {
           const bootstrapPath = state.staticBuild?.bootstrapUrl || "bootstrap.json";
-          const bootstrapPayload = await requestJson(staticUrl(bootstrapPath));
-          const pageBuild = state.staticBuild || {};
-          state.staticBuild = { ...(bootstrapPayload.staticBuild || {}), ...pageBuild };
-          payload = {
-            ...bootstrapPayload,
-            ...payload,
-            config: payload.config || bootstrapPayload.config,
-            tree: Array.isArray(payload.tree) ? payload.tree : bootstrapPayload.tree,
-            documents: Array.isArray(payload.documents) ? payload.documents : bootstrapPayload.documents,
-            defaultPath: payload.defaultPath || bootstrapPayload.defaultPath
-          };
+          try {
+            const bootstrapPayload = await requestJson(staticUrl(bootstrapPath));
+            const pageBuild = state.staticBuild || {};
+            state.staticBuild = { ...(bootstrapPayload.staticBuild || {}), ...pageBuild };
+            payload = {
+              ...bootstrapPayload,
+              ...payload,
+              config: payload.config || bootstrapPayload.config,
+              tree: Array.isArray(payload.tree) ? payload.tree : bootstrapPayload.tree,
+              documents: Array.isArray(payload.documents) ? payload.documents : bootstrapPayload.documents,
+              defaultPath: payload.defaultPath || bootstrapPayload.defaultPath
+            };
+          } catch (bootstrapError) {
+            // 静态页面已经内嵌与当前地址匹配的有效正文时，保留当前页阅读能力并提示导航降级。
+            if (!hasValidEmbeddedStaticDocument(payload)) throw bootstrapError;
+            state.config = payload.config || {};
+            state.tree = [];
+            state.documents = [];
+            state.defaultPath = payload.defaultPath || payload.currentDocument.path;
+            state.currentPath = payload.currentDocument.path;
+            state.degradedBootstrap = { payload };
+            renderDegradedBootstrapNotice();
+            renderDocument(payload.currentDocument, window.history.state?.docskitScroll);
+            showToast(bootstrapError.message || "共享导航数据暂时无法加载", "error");
+            return;
+          }
         }
       } else {
-        payload = await requestJson("/api/bootstrap");
+        payload = await requestJson(runtimeUrl("api/bootstrap"));
       }
-      state.config = payload.config || {};
-      state.tree = payload.tree || [];
-      state.documents = payload.documents || [];
-      state.defaultPath = payload.defaultPath || "";
-      renderHealth(payload.health);
-      applyThemeColor(state.config.site?.themeColor);
-      renderBrand();
-      renderTopbar();
-      renderSidebar();
-      renderSiteFooter();
-      const requestedPath = new URLSearchParams(window.location.search).get("doc") || (staticBuildData() ? staticDocumentPathFromLocation() : state.defaultPath) || payload.currentPath || state.defaultPath;
-      const currentDocument = payload.currentDocument && payload.currentDocument.path === requestedPath ? payload.currentDocument : null;
-      if (currentDocument) {
-        state.currentPath = currentDocument.path;
-        renderDocument(currentDocument, window.history.state?.docskitScroll);
-      } else if (requestedPath) {
-        await loadDocument(requestedPath, false, window.location.hash, window.history.state?.docskitScroll);
-      } else {
-        renderEmptyDocument("把 .md 文件放入配置的文档目录，然后刷新页面。");
-      }
+      await applyBootstrapPayload(payload);
     } catch (error) {
       renderDocumentError(error, { bootstrap: true });
       showToast(error.message || "无法连接文档服务", "error");

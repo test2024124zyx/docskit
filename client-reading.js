@@ -16,20 +16,49 @@
   let escapeHandler = null;
   let settings = { version: "", repository: null };
   let checkingVersion = false;
+  let initialized = false;
+  let currentFontSize = DEFAULT_FONT_SIZE;
+  let currentCodeWrap = false;
+  let persistenceFailed = false;
 
-  function readFontSize() {
+  function readStoredFontSize() {
     try {
       const value = Number(root.localStorage.getItem(FONT_SIZE_KEY));
       return Number.isInteger(value) ? clampFont(value) : DEFAULT_FONT_SIZE;
     } catch { return DEFAULT_FONT_SIZE; }
   }
 
-  function readCodeWrap() {
+  function readStoredCodeWrap() {
     try { return root.localStorage.getItem(CODE_WRAP_KEY) === "true"; } catch { return false; }
   }
 
+  function ensureInitialized() {
+    if (initialized) return;
+    currentFontSize = readStoredFontSize();
+    currentCodeWrap = readStoredCodeWrap();
+    initialized = true;
+  }
+
+  function readFontSize() {
+    ensureInitialized();
+    return currentFontSize;
+  }
+
+  function readCodeWrap() {
+    ensureInitialized();
+    return currentCodeWrap;
+  }
+
   function writePreference(key, value) {
-    try { root.localStorage.setItem(key, String(value)); } catch { /* 隐私模式只保留当前页面效果 */ }
+    try {
+      root.localStorage.setItem(key, String(value));
+      persistenceFailed = false;
+      return true;
+    } catch {
+      // 存储不可用时保留当前会话内存状态，并通过面板提示用户。
+      persistenceFailed = true;
+      return false;
+    }
   }
 
   function clampFont(value) {
@@ -175,23 +204,28 @@
   }
 
   function applyPreferences() {
-    const fontSize = readFontSize();
-    root.document.documentElement.style.setProperty("--reading-font-size", `${fontSize}px`);
-    root.document.body.classList.toggle("code-wrap", readCodeWrap());
-    return { fontSize, codeWrap: readCodeWrap() };
+    ensureInitialized();
+    root.document.documentElement.style.setProperty("--reading-font-size", `${currentFontSize}px`);
+    root.document.body.classList.toggle("code-wrap", currentCodeWrap);
+    return { fontSize: currentFontSize, codeWrap: currentCodeWrap, persisted: !persistenceFailed };
   }
 
   function setFontSize(value) {
-    const next = clampFont(value);
-    writePreference(FONT_SIZE_KEY, next);
+    ensureInitialized();
+    currentFontSize = clampFont(value);
+    writePreference(FONT_SIZE_KEY, currentFontSize);
     applyPreferences();
-    return next;
+    syncPanel();
+    return currentFontSize;
   }
 
   function setCodeWrap(value) {
-    writePreference(CODE_WRAP_KEY, value === true);
+    ensureInitialized();
+    currentCodeWrap = value === true;
+    writePreference(CODE_WRAP_KEY, currentCodeWrap);
     applyPreferences();
-    return value === true;
+    syncPanel();
+    return currentCodeWrap;
   }
 
   function themeMode() {
@@ -200,6 +234,7 @@
 
   function syncPanel() {
     if (!panel) return;
+    ensureInitialized();
     const mode = themeMode();
     panel.querySelectorAll("[data-theme-mode]").forEach((button) => {
       const active = button.dataset.themeMode === mode;
@@ -207,25 +242,40 @@
       button.setAttribute("aria-pressed", String(active));
     });
     const value = panel.querySelector(".reading-panel__font-value");
-    if (value) value.textContent = String(readFontSize());
+    if (value) value.textContent = String(currentFontSize);
     const wrap = panel.querySelector('.reading-panel__toggle input');
-    if (wrap) wrap.checked = readCodeWrap();
+    if (wrap) wrap.checked = currentCodeWrap;
     const minus = panel.querySelector('[data-font-step="-1"]');
     const plus = panel.querySelector('[data-font-step="1"]');
-    if (minus) minus.disabled = readFontSize() <= MIN_FONT_SIZE;
-    if (plus) plus.disabled = readFontSize() >= MAX_FONT_SIZE;
+    if (minus) minus.disabled = currentFontSize <= MIN_FONT_SIZE;
+    if (plus) plus.disabled = currentFontSize >= MAX_FONT_SIZE;
+    const notice = panel.querySelector(".reading-panel__notice");
+    if (notice) notice.hidden = !persistenceFailed;
+    const versionCurrent = panel.querySelector(".reading-panel__version-current");
+    if (versionCurrent) versionCurrent.textContent = settings.version || "未设置";
+    const versionCheck = panel.querySelector(".reading-panel__version-check");
+    if (versionCheck && !checkingVersion) {
+      versionCheck.disabled = !settings.repository;
+      if (!settings.repository) versionCheck.title = "未配置 GitHub 仓库地址";
+      else versionCheck.removeAttribute("title");
+    }
+  }
+
+  function releaseDismissListeners() {
+    if (outsideHandler) { root.document.removeEventListener("click", outsideHandler); outsideHandler = null; }
+    if (escapeHandler) { root.document.removeEventListener("keydown", escapeHandler); escapeHandler = null; }
   }
 
   function closePanel() {
     if (!panel) return;
     panel.hidden = true;
-    if (outsideHandler) { root.document.removeEventListener("click", outsideHandler); outsideHandler = null; }
-    if (escapeHandler) { root.document.removeEventListener("keydown", escapeHandler); escapeHandler = null; }
+    releaseDismissListeners();
     panelTrigger?.focus?.({ preventScroll: true });
     panelTrigger = null;
   }
 
   function buildPanel() {
+    if (panel && panel.isConnected) return panel;
     const element = (tag) => root.document.createElement(tag);
     panel = element("div");
     panel.className = "reading-panel";
@@ -333,13 +383,22 @@
     versionRow.append(versionCurrent, versionCheck);
     versionSection.append(versionLabel, versionRow, versionStatus, versionLink);
 
-    panel.append(header, themeSection, fontSection, wrapSection, versionSection);
+    const storageNotice = element("p");
+    storageNotice.className = "reading-panel__notice";
+    storageNotice.setAttribute("role", "status");
+    storageNotice.setAttribute("aria-live", "polite");
+    storageNotice.hidden = true;
+    storageNotice.textContent = "浏览器存储不可用，阅读设置仅在当前页面有效。";
+
+    panel.append(header, storageNotice, themeSection, fontSection, wrapSection, versionSection);
     root.document.body.append(panel);
     return panel;
   }
 
   function openPanel(trigger) {
     buildPanel();
+    // 复用单例对话框并替换旧关闭监听，避免连续打开产生多个面板或监听泄漏。
+    releaseDismissListeners();
     panelTrigger = trigger || null;
     syncPanel();
     panel.hidden = false;
@@ -369,6 +428,10 @@
 
   function init(options) {
     configure(options);
+    currentFontSize = readStoredFontSize();
+    currentCodeWrap = readStoredCodeWrap();
+    persistenceFailed = false;
+    initialized = true;
     applyPreferences();
   }
 
@@ -380,6 +443,7 @@
     setFontSize,
     getCodeWrap: readCodeWrap,
     setCodeWrap,
+    isPersistenceFailed: () => persistenceFailed,
     parseVersion,
     compareVersions,
     MIN_FONT_SIZE,

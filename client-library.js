@@ -8,12 +8,55 @@
   const FAVORITES_KEY = "docs-favorites";
   const RECENT_KEY = "docs-recent-visits";
   const MAX_RECENT = 10;
+  let configuredScope = "";
   let panel = null;
   let panelTrigger = null;
   let outsideHandler = null;
   let escapeHandler = null;
 
-  function readList(key) {
+  function normalizeSiteScope(value) {
+    const raw = String(value || "").trim().replace(/\\/g, "/").split(/[?#]/)[0];
+    if (!raw || raw === "/") return "/";
+    const cleaned = raw.replace(/^\/+|\/+$/g, "");
+    return cleaned ? `/${cleaned}/` : "/";
+  }
+
+  function inferScopeFromLocation() {
+    try {
+      const staticEl = root.document?.getElementById?.("docskit-static-data");
+      if (staticEl?.textContent) {
+        const parsed = JSON.parse(staticEl.textContent);
+        if (typeof parsed?.staticBuild?.base === "string" && parsed.staticBuild.base.trim()) {
+          return normalizeSiteScope(parsed.staticBuild.base);
+        }
+      }
+    } catch { /* 忽略无效静态数据 */ }
+    const pathname = String(root.location?.pathname || "/");
+    if (pathname === "/" || pathname === "/index.html") return "/";
+    const dir = pathname.endsWith("/") ? pathname : pathname.slice(0, pathname.lastIndexOf("/") + 1);
+    return normalizeSiteScope(dir || "/");
+  }
+
+  function getSiteScope() {
+    if (configuredScope) return configuredScope;
+    if (typeof root.DocsKitSiteScope === "string" && root.DocsKitSiteScope.trim()) {
+      return normalizeSiteScope(root.DocsKitSiteScope);
+    }
+    return inferScopeFromLocation();
+  }
+
+  function setSiteScope(scope) {
+    configuredScope = scope ? normalizeSiteScope(scope) : "";
+    return getSiteScope();
+  }
+
+  function scopedKey(baseKey) {
+    const scope = getSiteScope();
+    // 根站点保持旧键名兼容；非根子路径站点按基路径分区隔离，避免同源多站点串库。
+    return scope === "/" ? baseKey : `${baseKey}:${scope}`;
+  }
+
+  function readListFromKey(key) {
     try {
       const parsed = JSON.parse(root.localStorage.getItem(key) || "[]");
       return Array.isArray(parsed)
@@ -22,12 +65,18 @@
     } catch { return []; }
   }
 
-  function writeList(key, list) {
-    try { root.localStorage.setItem(key, JSON.stringify(list)); } catch { /* 隐私模式只保留当前页面效果 */ }
+  function readList(baseKey) {
+    return readListFromKey(scopedKey(baseKey));
+  }
+
+  function writeList(baseKey, list) {
+    try { root.localStorage.setItem(scopedKey(baseKey), JSON.stringify(list)); } catch { /* 隐私模式只保留当前页面效果 */ }
   }
 
   function listFavorites() { return readList(FAVORITES_KEY); }
   function listRecent() { return readList(RECENT_KEY); }
+  function listLegacyFavorites() { return readListFromKey(FAVORITES_KEY); }
+  function listLegacyRecent() { return readListFromKey(RECENT_KEY); }
   function isFavorite(path) { return listFavorites().some((item) => item.path === path); }
 
   function toggleFavorite(entry) {
@@ -109,16 +158,21 @@
     renderList(panel.querySelector('[data-library-list="recent"]'), listRecent(), "还没有浏览记录", false);
   }
 
+  function releaseDismissListeners() {
+    if (outsideHandler) { root.document.removeEventListener("click", outsideHandler); outsideHandler = null; }
+    if (escapeHandler) { root.document.removeEventListener("keydown", escapeHandler); escapeHandler = null; }
+  }
+
   function closePanel() {
     if (!panel) return;
     panel.hidden = true;
-    if (outsideHandler) { root.document.removeEventListener("click", outsideHandler); outsideHandler = null; }
-    if (escapeHandler) { root.document.removeEventListener("keydown", escapeHandler); escapeHandler = null; }
+    releaseDismissListeners();
     panelTrigger?.focus?.({ preventScroll: true });
     panelTrigger = null;
   }
 
   function buildPanel() {
+    if (panel && panel.isConnected) return panel;
     const element = (tag) => root.document.createElement(tag);
     panel = element("div");
     panel.className = "library-panel";
@@ -174,6 +228,8 @@
 
   function openPanel(trigger) {
     buildPanel();
+    // 重复打开复用单一对话框，先清理旧监听再注册，避免重复节点与监听泄漏。
+    releaseDismissListeners();
     panelTrigger = trigger || null;
     renderPanelContent();
     panel.hidden = false;
@@ -227,5 +283,18 @@
     container.append(button);
   }
 
-  return { renderTopbar, renderActions, recordVisit, toggleFavorite, removeFavorite, isFavorite, listFavorites, listRecent };
+  return {
+    renderTopbar,
+    renderActions,
+    recordVisit,
+    toggleFavorite,
+    removeFavorite,
+    isFavorite,
+    listFavorites,
+    listRecent,
+    listLegacyFavorites,
+    listLegacyRecent,
+    getSiteScope,
+    setSiteScope
+  };
 });
