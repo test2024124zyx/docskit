@@ -11,6 +11,18 @@ function normalizeSiteUrl(value) {
   return url.href;
 }
 
+function siteBasePath(config) {
+  const siteUrl = config?.site?.url;
+  if (!siteUrl) return "/";
+  try {
+    const parsed = new URL(normalizeSiteUrl(siteUrl));
+    const pathname = parsed.pathname.replace(/%[0-9a-fA-F]{2}/g, (hex) => hex.toUpperCase());
+    return pathname || "/";
+  } catch {
+    return "/";
+  }
+}
+
 function trustedSiteOrigin(config, requestUrl) {
   if (config.site?.url) return normalizeSiteUrl(config.site.url);
   // 本地预览可以推导回环地址；公网地址必须由站点配置指定，避免信任任意 Host。
@@ -31,7 +43,8 @@ function imageSource(value, options = {}) {
   if (!source) return "";
   if (/^(?:https?:|data:|blob:|\/\/|\/)/i.test(source)) return source;
   if (typeof options.assetUrl === "function") return options.assetUrl(source);
-  return `/api/asset?path=${encodeURIComponent(source)}`;
+  const basePath = typeof options.basePath === "string" && options.basePath ? options.basePath : "/";
+  return `${basePath}api/asset?path=${encodeURIComponent(source)}`;
 }
 
 function seoValues(config, documentData, pageUrl, options = {}) {
@@ -43,7 +56,8 @@ function seoValues(config, documentData, pageUrl, options = {}) {
   const canonical = site.url && !options.staticData
     ? documentPageUrl(config, documentData?.path)
     : String((site.url ? "" : seo.canonical) || pageUrl);
-  let image = imageSource(seo.image || seo.ogImage || site.logo, options);
+  const basePath = options.staticData ? "/" : siteBasePath(config);
+  let image = imageSource(seo.image || seo.ogImage || site.logo, options.assetUrl ? options : { ...options, basePath });
   if (site.url && image && !/^(?:data:|blob:)/i.test(image)) image = new URL(image, site.url).href;
   return {
     title: documentData ? `${documentData.title} - ${siteTitle}` : siteTitle,
@@ -84,4 +98,4 @@ function renderSitemap(documents, origin, options = {}) {
   return `<?xml version="1.0" encoding="UTF-8"?><urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9"><url><loc>${escapeXml(homeUrl)}</loc></url>${entries}</urlset>`;
 }
 
-module.exports = { normalizeSiteUrl, trustedSiteOrigin, documentPageUrl, imageSource, seoValues, renderRobots, renderSitemap };
+module.exports = { normalizeSiteUrl, siteBasePath, trustedSiteOrigin, documentPageUrl, imageSource, seoValues, renderRobots, renderSitemap };

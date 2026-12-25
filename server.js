@@ -10,12 +10,12 @@ const assets = require("./server-assets");
 const compression = require("./server-compression");
 const { createSkillArchive } = require("./skill-archive");
 const { ByteBudgetCache } = require("./server-cache");
-const { imageSource, seoValues, renderRobots, renderSitemap, trustedSiteOrigin, documentPageUrl } = require("./server-seo");
+const { imageSource, seoValues, renderRobots, renderSitemap, trustedSiteOrigin, documentPageUrl, siteBasePath } = require("./server-seo");
 const {
   compareNames, creationTime, assertDirectoryDepth, assertDocumentCount, scanDocuments,
   scanFilesystemSignature, createDocumentIndexState, createDocumentIndexStore, preferredDocument
 } = require("./server-index");
-const { searchDocuments, warmSearchIndex, normalizeSearchText } = require("./search-core");
+const { searchDocuments, searchDocumentsPage, warmSearchIndex, normalizeSearchText } = require("./search-core");
 const { renderLlms, exportMarkdown } = require("./server-exports");
 const { apiConnectSources } = require("./server-api-policy");
 const { handleProxyRequest } = require("./server-proxy");
@@ -90,14 +90,20 @@ const {
 
 // 文档渲染结果缓存，避免每次请求都重新解析和渲染 Markdown。缓存以文档路径和更新时间为 key，文件变更时自动失效。
 const renderCache = new ByteBudgetCache(DEFAULT_RENDER_CACHE_BYTES, MAX_RENDER_CACHE_ENTRIES);
-// Bootstrap 响应缓存完整 JSON 和 ETag，避免并发请求重复构树、序列化和计算摘要。
-const bootstrapCache = new Map();
+// 已发布站点快照缓存：在发布前统一校验导航树和首页选择，热更新失败时保留上一份可用快照并标记降级。
+const publishedSiteCache = new Map();
+const scopedSiteCaches = new WeakMap();
 // 搜索结果按文档数组弱引用缓存，索引更新后旧数组可被垃圾回收。
 const searchCache = new WeakMap();
-const { getDocumentIndex, markDocumentIndexDirty, syncDirectoryWatchers, closeDocumentIndexWatchers } = createDocumentIndexStore({
+const { getDocumentIndex, markDocumentIndexDirty, syncDirectoryWatchers, closeDocumentIndexWatchers: closeIndexWatchers } = createDocumentIndexStore({
   relaxedPollIntervalMs: RELAXED_INDEX_POLL_INTERVAL_MS,
-  onInvalidate() { renderCache.clear(); bootstrapCache.clear(); }
+  onInvalidate() { renderCache.clear(); }
 });
+
+function closeDocumentIndexWatchers() {
+  publishedSiteCache.clear();
+  closeIndexWatchers();
+}
 
 function toPosix(value) {
   return value.split(path.sep).join("/");
@@ -343,20 +349,25 @@ function documentIcon(config, document) {
 
 function publicDocument(document, config, options = {}) {
   const icon = documentIcon(config, document);
+  const basePath = options.links ? "/" : siteBasePath(config);
   renderCache.setBudget(config.limits?.renderCacheBytes || DEFAULT_RENDER_CACHE_BYTES);
-  // 使用文档、渲染配置和链接模式作为缓存 key，避免配置变化或静态链接复用旧 HTML。
-  const cacheKey = `${document.cacheKey || `${document.path}|${document.updatedAt}`}|${JSON.stringify(icon)}|${JSON.stringify(config.markdown)}`;
+  // 使用文档、渲染配置、挂载前缀和链接模式作为缓存 key，避免配置变化或静态链接复用旧 HTML。
+  const cacheKey = `${document.cacheKey || `${document.path}|${document.updatedAt}`}|${basePath}|${JSON.stringify(icon)}|${JSON.stringify(config.markdown)}`;
   // 静态链接回调捕获本次构建的 base/路由表，不复用跨构建的全局缓存。
   const cached = options.links ? null : renderCache.get(cacheKey);
   if (cached) return cached;
 
-  const rendered = renderMarkdown(document.body, document.path, { ...config.markdown, links: options.links });
+  const renderLinks = options.links || (basePath !== "/" ? {
+    document: (resolved, hash) => `${basePath}?doc=${encodeURIComponent(resolved)}${hash || ""}`,
+    asset: (resolved, assetKind) => `${basePath}${assetKind === "download" ? "api/download" : "api/asset"}?path=${encodeURIComponent(resolved)}`
+  } : undefined);
+  const rendered = renderMarkdown(document.body, document.path, { ...config.markdown, links: renderLinks });
   const result = {
     path: document.path,
     title: document.title,
     description: document.description,
     markdown: exportMarkdown(document),
-    markdownUrl: `/api/markdown?path=${encodeURIComponent(document.path)}`,
+    markdownUrl: `${basePath}api/markdown?path=${encodeURIComponent(document.path)}`,
     ...(document.apiReference ? { apiReference: document.apiReference } : {}),
     html: rendered.html,
     headings: rendered.headings,
@@ -395,23 +406,37 @@ function scheduleSearchWarmup(documents) {
   });
 }
 
-function makeSearchResults(documents, query, config) {
+function makeSearchPage(documents, query, config, options = {}) {
   const byPath = new Map(documents.map((document) => [document.path, document]));
-  return searchDocuments(documents, query, { limit: MAX_SEARCH_RESULT_LIMIT, synonyms: config.search?.synonyms }).map((result) => {
-    const icon = documentIcon(config, byPath.get(result.path));
-    return { ...result, icon: icon.name, iconColor: icon.color, iconColors: icon.colors };
+  const page = searchDocumentsPage(documents, query, {
+    limit: options.limit ?? MAX_SEARCH_RESULT_LIMIT,
+    offset: options.offset ?? 0,
+    dir: options.dir || "",
+    synonyms: config.search?.synonyms
   });
+  return {
+    total: page.total,
+    results: page.results.map((result) => {
+      const icon = documentIcon(config, byPath.get(result.path));
+      return { ...result, icon: icon.name, iconColor: icon.color, iconColors: icon.colors };
+    })
+  };
 }
 
-function cachedSearchResults(documents, query, config) {
+function makeSearchResults(documents, query, config, options = {}) {
+  return makeSearchPage(documents, query, config, options).results;
+}
+
+function cachedSearchPage(documents, query, config, { dir = "", offset = 0, limit = SEARCH_RESULT_LIMIT } = {}) {
   const normalized = normalizeSearchText(query);
-  if (!normalized) return [];
+  if (!normalized) return { total: 0, results: [] };
   let entries = searchCache.get(documents);
   if (!entries) {
     entries = new Map();
     searchCache.set(documents, entries);
   }
-  const key = `${normalized}\0${JSON.stringify(config.sidebar)}\0${JSON.stringify(config.search?.synonyms || {})}`;
+  const normalizedDir = normalizeSearchText(dir).replace(/\/+$/, "");
+  const key = `${normalized}\0${normalizedDir}\0${offset}\0${limit}\0${JSON.stringify(config.sidebar)}\0${JSON.stringify(config.search?.synonyms || {})}`;
   if (entries.has(key)) {
     // 命中后移到队尾，实现真正的 LRU，避免热点查询被后续查询挤出。
     const cached = entries.get(key);
@@ -419,10 +444,10 @@ function cachedSearchResults(documents, query, config) {
     entries.set(key, cached);
     return cached;
   }
-  const results = makeSearchResults(documents, normalized, config);
-  entries.set(key, results);
+  const page = makeSearchPage(documents, normalized, config, { dir: normalizedDir, offset, limit });
+  entries.set(key, page);
   if (entries.size > SEARCH_CACHE_SIZE) entries.delete(entries.keys().next().value);
-  return results;
+  return page;
 }
 
 function publicConfig(config, options = {}) {
@@ -523,7 +548,49 @@ function replaceHeadMeta(template, attribute, name, value) {
   return template.replace(pattern, () => `<meta ${attribute}="${escapeHtml(name)}" content="${escapeHtml(value)}" />`);
 }
 
+function upsertOptionalHeadMeta(template, attribute, name, value) {
+  const escapedName = name.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+  const pattern = new RegExp(`\\s*<meta\\s+${attribute}="${escapedName}"\\s+content="[^"]*"\\s*/?>`, "gi");
+  if (!value) return template.replace(pattern, "");
+  const tag = `<meta ${attribute}="${escapeHtml(name)}" content="${escapeHtml(value)}" />`;
+  if (pattern.test(template)) {
+    let replaced = false;
+    return template.replace(pattern, () => {
+      if (replaced) return "";
+      replaced = true;
+      return `\n    ${tag}`;
+    });
+  }
+  const robotsPattern = /<meta\s+name="robots"\s+content="[^"]*"\s*\/?>/i;
+  if (robotsPattern.test(template)) {
+    return template.replace(robotsPattern, (match) => `${match}\n    ${tag}`);
+  }
+  return template.replace(/<\/head>/i, () => `    ${tag}\n  </head>`);
+}
+
+function rewriteDynamicTemplate(html, basePath) {
+  if (!basePath || basePath === "/") return html;
+  return html
+    .replace(/\bhref="([^"]+)"/gi, (match, target) => {
+      const normalized = target.replace(/^\/+/, "");
+      if ((STATIC_RESOURCE_PATHS.has(`/${normalized}`) && normalized.endsWith(".css")) || normalized === "vendor/katex/katex.min.css") {
+        return `href="${basePath}${normalized}"`;
+      }
+      return match;
+    })
+    .replace(/\bsrc="([^"]+)"/gi, (match, target) => {
+      const normalized = target.replace(/^\/+/, "");
+      if (STATIC_RESOURCE_PATHS.has(`/${normalized}`) && normalized.endsWith(".js")) {
+        return `src="${basePath}${normalized}"`;
+      }
+      return match;
+    })
+    .replace(/(<a\s+class="brand"\s+href=")[^"]*"/i, `$1${escapeHtml(basePath)}"`);
+}
+
 function renderPage(template, config, documentData, pageUrl, options = {}) {
+  const dynamicBase = options.staticData ? "" : siteBasePath(config);
+  const effectiveBase = options.staticData ? (options.staticData?.staticBuild?.base || "/") : dynamicBase;
   const seo = seoValues(config, documentData, pageUrl, options);
   if (options.notFound) seo.robots = "noindex,follow";
   let html = template.replace(/<title>[^<]*<\/title>/i, () => `<title>${escapeHtml(seo.title)}</title>`);
@@ -532,7 +599,6 @@ function renderPage(template, config, documentData, pageUrl, options = {}) {
     ["name", "keywords", seo.keywords],
     ["name", "author", seo.author],
     ["name", "robots", seo.robots],
-    ["name", "theme-color", seo.themeColor],
     ["property", "og:title", seo.title],
     ["property", "og:description", seo.description],
     ["property", "og:type", seo.type],
@@ -543,6 +609,11 @@ function renderPage(template, config, documentData, pageUrl, options = {}) {
     ["name", "twitter:description", seo.description],
     ["name", "twitter:image", seo.image]
   ].forEach(([attribute, name, value]) => { html = replaceHeadMeta(html, attribute, name, value); });
+  html = upsertOptionalHeadMeta(html, "name", "theme-color", seo.themeColor);
+  if (!options.staticData && dynamicBase !== "/") {
+    html = upsertOptionalHeadMeta(html, "name", "docskit-base", dynamicBase);
+    html = rewriteDynamicTemplate(html, dynamicBase);
+  }
   const canonical = `<link rel="canonical" href="${escapeHtml(seo.canonical)}" />`;
   html = html.replace(/<link\s+rel="canonical"[^>]*>/i, () => canonical);
   // 注入主题色 CSS 变量覆盖
@@ -552,12 +623,14 @@ function renderPage(template, config, documentData, pageUrl, options = {}) {
     html = html.replace("</head>", () => `${themeStyle}
 </head>`);
   }
-  const faviconSource = imageSource(config.site?.favicon || config.site?.ico, options);
-  const faviconType = String(config.site?.favicon || config.site?.ico || "").toLowerCase().endsWith(".ico") ? "image/x-icon" : "image/png";
+  const rawFavicon = config.site?.favicon || config.site?.ico;
+  const configuredFavicon = isObject(rawFavicon) ? (rawFavicon.src || rawFavicon.url || "") : rawFavicon;
+  const faviconSource = imageSource(rawFavicon, options.assetUrl ? options : { ...options, basePath: effectiveBase });
+  const faviconType = String(configuredFavicon || "").trim().split(/[?#]/)[0].toLowerCase().endsWith(".ico") ? "image/x-icon" : "image/png";
   const favicon = `<link rel="icon" id="site-favicon"${faviconSource ? ` href="${escapeHtml(faviconSource)}" type="${faviconType}"` : ""} />`;
   html = html.replace(/<link\s+rel="icon"\s+id="site-favicon"[^>]*>/i, () => favicon);
   const emptyContent = options.notFound
-    ? `<section class="doc-section empty-document"><h1>文档不存在</h1><p>该文档可能已移动或删除，请从导航中选择其他文档。</p><a href="/">返回首页</a></section>`
+    ? `<section class="doc-section empty-document"><h1>文档不存在</h1><p>该文档可能已移动或删除，请从导航中选择其他文档。</p><a href="${escapeHtml(effectiveBase)}">返回首页</a></section>`
     : `<section class="doc-section empty-document"><h1>还没有 Markdown 文档</h1><p>把 Markdown 文件放入文档目录，然后刷新页面。</p></section>`;
   const content = documentData ? renderDocumentSection(documentData) : emptyContent;
   html = html.replace(/(<article\b[^>]*\bid="doc-content"[^>]*>)[\s\S]*?<\/article>/i, (match, opening) => `${opening}${content}</article>`);
@@ -581,21 +654,27 @@ function headerValue(headers, name) {
 }
 
 function sendBody(response, status, body, headers, options = {}) {
-  const baseEtag = options.etag || bodyEtag(body);
   const requestHeaders = options.request?.headers || {};
+  const method = String(options.request?.method || "GET").toUpperCase();
+  const cacheControl = String(headerValue(headers, "cache-control") || "");
+  const isSuccess = status >= 200 && status < 300;
+  // RFC 9110 §13.2.1：错误和重定向状态不参与 304 条件判断，no-store 响应也不生成无意义 ETag。
+  const emitEtag = isSuccess && !/\bno-store\b/i.test(cacheControl);
+  const allowConditional = isSuccess && (method === "GET" || method === "HEAD");
+  const baseEtag = emitEtag ? (options.etag || bodyEtag(body)) : "";
   const contentType = headerValue(headers, "content-type");
   const compressible = options.compress !== false && compression.isCompressibleType(contentType);
   const encoding = compressible ? compression.selectEncoding(headerValue(requestHeaders, "accept-encoding"), contentType) : "";
   const encoded = encoding ? compression.encodeBody(body, encoding) : null;
   // 压缩表示使用独立 ETag，避免缓存把不同内容编码当成同一份响应。
-  const etag = encoded ? compression.variantEtag(baseEtag, encoding) : baseEtag;
+  const etag = emitEtag ? (encoded ? compression.variantEtag(baseEtag, encoding) : baseEtag) : "";
   const responseHeadersValue = assets.responseHeaders({
     ...headers,
-    ETag: etag,
+    ...(etag ? { ETag: etag } : {}),
     ...(compressible ? { Vary: compression.varyValue(headerValue(headers, "vary")) } : {}),
     ...(encoded ? { "Content-Encoding": encoding } : {})
   });
-  if (headerValue(requestHeaders, "if-none-match") === etag) {
+  if (allowConditional && etag && assets.ifNoneMatchMatches(headerValue(requestHeaders, "if-none-match"), etag)) {
     response.writeHead(304, responseHeadersValue);
     response.end();
     return;
@@ -605,7 +684,7 @@ function sendBody(response, status, body, headers, options = {}) {
     ...responseHeadersValue,
     "Content-Length": encoded ? encoded.length : (options.contentLength || Buffer.byteLength(body))
   });
-  response.end(options.request?.method === "HEAD" ? undefined : payload);
+  response.end(method === "HEAD" ? undefined : payload);
 }
 
 function jsonResponse(response, status, payload, options = {}) {
@@ -617,55 +696,147 @@ function sendJsonBody(response, status, body, options = {}) {
   sendBody(response, status, body, { "Content-Type": "application/json; charset=utf-8", "Cache-Control": options.cacheControl || "no-cache, must-revalidate" }, options);
 }
 
-function getBootstrapResponse(docsDir, index, config, configStatus = { status: "ready" }) {
-  const documents = index.documents || [];
-  const directoryMetadata = index.directoryMetadata || new Map();
-  const configData = publicConfig(config);
-  const health = { index: index.health || { status: "ready" }, configuration: configStatus };
-  const configSignature = JSON.stringify({ configData, health });
-  const cacheKey = path.resolve(docsDir);
-  const cached = bootstrapCache.get(cacheKey);
-  if (cached && cached.documents === documents && cached.directoryMetadata === directoryMetadata && cached.configSignature === configSignature) return cached;
+function getSiteCache(options) {
+  if (typeof options.loadConfig === "function" || typeof options.getDocumentIndex === "function") {
+    let cache = scopedSiteCaches.get(options);
+    if (!cache) {
+      cache = new Map();
+      scopedSiteCaches.set(options, cache);
+    }
+    return cache;
+  }
+  return publishedSiteCache;
+}
 
-  const tree = createTree(documents, config, directoryMetadata);
-  const preferred = preferredDocument(documents, config);
+function buildBootstrapBody(snapshot, health) {
+  const healthSignature = JSON.stringify(health);
+  if (snapshot.bootstrap && snapshot.bootstrapHealthSignature === healthSignature) {
+    return snapshot.bootstrap;
+  }
+  const basePath = siteBasePath(snapshot.config);
   const payload = {
-    config: configData,
+    config: snapshot.configData,
     health,
-    llmsUrl: "/llms.txt",
-    llmsFullUrl: "/llms-full.txt",
-    tree,
-    defaultPath: preferred ? preferred.path : "",
-    documents: documents.map((document) => {
-      const icon = documentIcon(config, document);
+    basePath,
+    llmsUrl: `${basePath}llms.txt`,
+    llmsFullUrl: `${basePath}llms-full.txt`,
+    tree: snapshot.tree,
+    defaultPath: snapshot.preferred ? snapshot.preferred.path : "",
+    documents: snapshot.documents.map((document) => {
+      const icon = documentIcon(snapshot.config, document);
       return { path: document.path, title: document.title, description: document.description, icon: icon.name, iconColor: icon.color, iconColors: icon.colors, createdAt: document.createdAt };
     })
   };
   const body = JSON.stringify(payload);
-  const result = {
-    body,
-    etag: bodyEtag(body),
-    contentLength: Buffer.byteLength(body),
+  const bootstrap = { body, etag: bodyEtag(body), contentLength: Buffer.byteLength(body) };
+  snapshot.bootstrap = bootstrap;
+  snapshot.bootstrapHealthSignature = healthSignature;
+  return bootstrap;
+}
+
+function buildPublishedResult(snapshot, indexHealth, configStatus, validationError) {
+  const effectiveIndexHealth = indexHealth || { status: "ready" };
+  const effectiveConfigStatus = configStatus || { status: "ready" };
+  const publishHealth = validationError ? {
+    status: "degraded",
+    error: {
+      code: validationError.statusCode || 422,
+      message: validationError.publicMessage || "站点发布校验失败，正在使用上一份有效快照"
+    }
+  } : { status: "ready" };
+  const health = {
+    index: effectiveIndexHealth,
+    configuration: effectiveConfigStatus,
+    ...(validationError ? { publish: publishHealth } : {})
+  };
+  const degraded = effectiveIndexHealth.status === "degraded"
+    || effectiveConfigStatus.status === "degraded"
+    || publishHealth.status === "degraded";
+  return {
+    snapshot,
+    documents: snapshot.documents,
+    config: snapshot.config,
+    tree: snapshot.tree,
+    preferred: snapshot.preferred,
+    connectSources: snapshot.connectSources,
+    bootstrap: buildBootstrapBody(snapshot, health),
+    health,
+    degraded
+  };
+}
+
+function resolvePublishedSite(siteCache, docsDir, index, config, configStatus = { status: "ready" }) {
+  const cacheKey = path.resolve(docsDir);
+  const documents = index.documents || [];
+  const directoryMetadata = index.directoryMetadata || new Map();
+  const configData = publicConfig(config);
+  const configSignature = JSON.stringify(configData);
+  const cached = siteCache.get(cacheKey);
+  if (cached && cached.documents === documents && cached.directoryMetadata === directoryMetadata && cached.configSignature === configSignature) {
+    if (cached.validationError) {
+      if (!cached.lastValid) throw cached.validationError;
+      return buildPublishedResult(cached.lastValid, index.health, configStatus, cached.validationError);
+    }
+    return buildPublishedResult(cached.lastValid, index.health, configStatus, null);
+  }
+  let tree;
+  let preferred;
+  try {
+    tree = createTree(documents, config, directoryMetadata);
+    preferred = preferredDocument(documents, config, { tree, directoryMetadata });
+  } catch (error) {
+    if (!cached?.lastValid) {
+      siteCache.set(cacheKey, {
+        documents, directoryMetadata, configSignature, lastValid: null, validationError: error
+      });
+      throw error;
+    }
+    siteCache.set(cacheKey, {
+      documents, directoryMetadata, configSignature, lastValid: cached.lastValid, validationError: error
+    });
+    return buildPublishedResult(cached.lastValid, index.health, configStatus, error);
+  }
+  const snapshot = {
+    config,
+    configData,
     documents,
     directoryMetadata,
-    configSignature
+    tree,
+    preferred,
+    connectSources: index.connectSources || apiConnectSources(documents),
+    bootstrap: null,
+    bootstrapHealthSignature: ""
   };
-  bootstrapCache.set(cacheKey, result);
-  return result;
+  siteCache.set(cacheKey, {
+    documents, directoryMetadata, configSignature, lastValid: snapshot, validationError: null
+  });
+  return buildPublishedResult(snapshot, index.health, configStatus, null);
 }
 
 async function handleRequest(request, response, options = {}) {
   const loadCurrentConfig = typeof options.loadConfig === "function" ? options.loadConfig : loadConfig;
   const indexLoader = typeof options.getDocumentIndex === "function" ? options.getDocumentIndex : getDocumentIndex;
+  const siteCache = getSiteCache(options);
   const rootDir = options.rootDir || ROOT_DIR;
   let requestUrl;
   try { requestUrl = new URL(request.url, `http://${request.headers.host || "localhost"}`); }
   catch { throw createHttpError(400, "无效请求地址"); }
-  if (!["GET", "HEAD"].includes(request.method) && requestUrl.pathname !== "/api/proxy") return jsonResponse(response, 405, { error: "只支持 GET 和 HEAD 请求" }, { request, cacheControl: "no-store" });
+  if (!["GET", "HEAD"].includes(request.method) && !requestUrl.pathname.endsWith("/api/proxy")) return jsonResponse(response, 405, { error: "只支持 GET 和 HEAD 请求" }, { request, cacheControl: "no-store" });
   if (requestUrl.pathname === "/healthz") return jsonResponse(response, 200, { status: "ok", service: "docs-kit" }, { request, cacheControl: "no-store" });
 
   const current = await loadCurrentConfig();
   const { config, docsDir } = current;
+  const basePath = siteBasePath(config);
+  let pathname = requestUrl.pathname;
+  if (basePath !== "/") {
+    const normalizedRequestPath = pathname.replace(/%[0-9a-fA-F]{2}/g, (hex) => hex.toUpperCase());
+    const baseWithoutSlash = basePath.slice(0, -1);
+    if (normalizedRequestPath === baseWithoutSlash) pathname = "/";
+    else if (normalizedRequestPath.startsWith(basePath)) pathname = `/${normalizedRequestPath.slice(basePath.length)}`;
+  }
+  if (!["GET", "HEAD"].includes(request.method) && pathname !== "/api/proxy") return jsonResponse(response, 405, { error: "只支持 GET 和 HEAD 请求" }, { request, cacheControl: "no-store" });
+  if (pathname === "/healthz") return jsonResponse(response, 200, { status: "ok", service: "docs-kit" }, { request, cacheControl: "no-store" });
+
   const loadIndex = async () => {
     const index = await indexLoader(docsDir, { maxBytes: config.limits?.indexBytes });
     scheduleSearchWarmup(index.documents);
@@ -673,15 +844,15 @@ async function handleRequest(request, response, options = {}) {
   };
   const siteOrigin = trustedSiteOrigin(config, requestUrl);
 
-  if (requestUrl.pathname === "/readyz") {
+  if (pathname === "/readyz") {
     try {
       const docsStat = await fsp.lstat(docsDir);
       if (!docsStat.isDirectory()) throw new Error("文档目录不是目录");
       const index = await loadIndex();
-      const degraded = index.health?.status === "degraded" || current.configStatus?.status === "degraded";
-      return jsonResponse(response, degraded ? 503 : 200, {
-        status: degraded ? "degraded" : "ready", service: "docs-kit", documents: index.documents.length,
-        ...(degraded ? { health: { index: index.health, configuration: current.configStatus } } : {})
+      const published = resolvePublishedSite(siteCache, docsDir, index, config, current.configStatus);
+      return jsonResponse(response, published.degraded ? 503 : 200, {
+        status: published.degraded ? "degraded" : "ready", service: "docs-kit", documents: published.documents.length,
+        ...(published.degraded ? { health: published.health } : {})
       }, { request, cacheControl: "no-store" });
     } catch (error) {
       throw createHttpError(503, "文档服务尚未就绪", error);
@@ -689,7 +860,7 @@ async function handleRequest(request, response, options = {}) {
   }
 
   // API 在线调试代理：目标必须来自合同声明来源或站点配置白名单，浏览器只与本站通信。
-  if (requestUrl.pathname === "/api/proxy") {
+  if (pathname === "/api/proxy") {
     const proxy = config.api?.proxy || DEFAULT_CONFIG.api.proxy;
     if (proxy.enabled !== true) return jsonResponse(response, 404, { error: "接口不存在" }, { request, cacheControl: "no-store" });
     const index = await loadIndex();
@@ -699,13 +870,15 @@ async function handleRequest(request, response, options = {}) {
     return handleProxyRequest(request, response, { settings: proxy, allowedOrigins, siteOrigin });
   }
 
-  if (requestUrl.pathname === "/api/bootstrap") {
+  if (pathname === "/api/bootstrap") {
     const index = await loadIndex();
-    const cached = getBootstrapResponse(docsDir, index, config, current.configStatus);
-    return sendJsonBody(response, 200, cached.body, { request, etag: cached.etag, contentLength: cached.contentLength });
+    const published = resolvePublishedSite(siteCache, docsDir, index, config, current.configStatus);
+    return sendJsonBody(response, 200, published.bootstrap.body, {
+      request, etag: published.bootstrap.etag, contentLength: published.bootstrap.contentLength
+    });
   }
 
-  if (["/api/document", "/api/markdown"].includes(requestUrl.pathname)) {
+  if (["/api/document", "/api/markdown"].includes(pathname)) {
     const requestedPath = requestUrl.searchParams.get("path") || "";
     let filePath;
     try { filePath = safeResolve(docsDir, requestedPath); } catch (error) { return jsonResponse(response, 400, { error: "无效文档路径" }, { request, cacheControl: "no-store" }); }
@@ -713,13 +886,13 @@ async function handleRequest(request, response, options = {}) {
     const { documents } = await loadIndex();
     const document = documents.find((item) => item.path === normalizeRelative(requestedPath));
     if (!document) return jsonResponse(response, 404, { error: "文档不存在" });
-    if (requestUrl.pathname === "/api/markdown") {
+    if (pathname === "/api/markdown") {
       return sendBody(response, 200, exportMarkdown(document), { "Content-Type": "text/markdown; charset=utf-8", "Cache-Control": "no-cache, must-revalidate" }, { request });
     }
     return jsonResponse(response, 200, publicDocument(document, config), { request });
   }
 
-  if (requestUrl.pathname === "/api/search") {
+  if (pathname === "/api/search") {
     const query = requestUrl.searchParams.get("q") || "";
     if (query.length > MAX_SEARCH_QUERY_LENGTH) return jsonResponse(response, 400, { error: "搜索关键词过长" }, { request, cacheControl: "no-store" });
     const dir = normalizeRelative(requestUrl.searchParams.get("dir") || "");
@@ -730,12 +903,11 @@ async function handleRequest(request, response, options = {}) {
     const { documents } = await loadIndex();
     // 等待预热完成或同步补完，确保请求返回时索引已就绪；分片预热期间不阻塞事件循环。
     await warmSearchIndex(documents);
-    const all = cachedSearchResults(documents, query, config);
-    const filtered = dir ? all.filter((result) => result.path === dir || result.path.startsWith(`${dir}/`)) : all;
-    return jsonResponse(response, 200, { query, results: filtered.slice(offset, offset + limit), total: filtered.length, offset, limit, dir }, { request });
+    const page = cachedSearchPage(documents, query, config, { dir, offset, limit });
+    return jsonResponse(response, 200, { query, results: page.results, total: page.total, offset, limit, dir }, { request });
   }
 
-  if (requestUrl.pathname === "/api/asset") {
+  if (pathname === "/api/asset") {
     const requestedPath = requestUrl.searchParams.get("path") || "";
     if (/\.(md|markdown)$/i.test(requestedPath)) return jsonResponse(response, 403, { error: "不允许读取 Markdown 原文" }, { request, cacheControl: "no-store" });
     if (!assets.isPublicAssetPath(requestedPath)) return jsonResponse(response, 404, { error: "资源不存在" }, { request, cacheControl: "no-store" });
@@ -749,7 +921,7 @@ async function handleRequest(request, response, options = {}) {
     return assets.sendFile(response, filePath, { request, maxBytes: assets.assetMaxBytes(requestedPath), cacheControl: "public, max-age=300, must-revalidate" });
   }
 
-  if (requestUrl.pathname === "/api/download") {
+  if (pathname === "/api/download") {
     const requestedPath = requestUrl.searchParams.get("path") || "";
     if (/\.(md|markdown)$/i.test(requestedPath)) return jsonResponse(response, 403, { error: "不允许下载 Markdown 原文" }, { request, cacheControl: "no-store" });
     if (!assets.isPublicAssetPath(requestedPath)) return jsonResponse(response, 404, { error: "资源不存在" }, { request, cacheControl: "no-store" });
@@ -763,33 +935,34 @@ async function handleRequest(request, response, options = {}) {
     return assets.sendFile(response, filePath, { request, maxBytes: assets.assetMaxBytes(requestedPath), cacheControl: "private, no-cache, must-revalidate", contentDisposition: "attachment" });
   }
 
-  if (requestUrl.pathname.startsWith("/api/")) return jsonResponse(response, 404, { error: "接口不存在" });
+  if (pathname.startsWith("/api/")) return jsonResponse(response, 404, { error: "接口不存在" });
 
-  if (requestUrl.pathname === "/" || requestUrl.pathname === "/index.html") {
+  if (pathname === "/" || pathname === "/index.html") {
     const index = await loadIndex();
+    const published = resolvePublishedSite(siteCache, docsDir, index, config, current.configStatus);
     const requestedPath = normalizeRelative(requestUrl.searchParams.get("doc") || "");
-    const selected = requestedPath ? index.documents.find((document) => document.path === requestedPath) : preferredDocument(index.documents, config);
+    const selected = requestedPath ? published.documents.find((document) => document.path === requestedPath) : published.preferred;
     const templatePath = await resolveExistingFile(rootDir, "index.html");
     const template = await fsp.readFile(templatePath, "utf8");
-    const documentData = selected ? publicDocument(selected, config) : null;
+    const documentData = selected ? publicDocument(selected, published.config) : null;
     const status = requestedPath && !selected ? 404 : 200;
-    return sendBody(response, status, renderPage(template, config, documentData, documentPageUrl(config, requestedPath, requestUrl), { notFound: status === 404 }), {
+    return sendBody(response, status, renderPage(template, published.config, documentData, documentPageUrl(published.config, requestedPath, requestUrl), { notFound: status === 404 }), {
       "Content-Type": "text/html; charset=utf-8", "Cache-Control": "no-cache, must-revalidate",
-      "Content-Security-Policy": assets.contentSecurityPolicy(index.connectSources || apiConnectSources(index.documents))
+      "Content-Security-Policy": assets.contentSecurityPolicy(published.connectSources)
     }, { request });
   }
 
-  if (["/llms.txt", "/llms-full.txt"].includes(requestUrl.pathname)) {
+  if (["/llms.txt", "/llms-full.txt"].includes(pathname)) {
     const { documents } = await loadIndex();
-    return sendBody(response, 200, renderLlms(documents, config, { full: requestUrl.pathname === "/llms-full.txt" }), { "Content-Type": "text/plain; charset=utf-8", "Cache-Control": "no-cache, must-revalidate" }, { request });
+    return sendBody(response, 200, renderLlms(documents, config, { full: pathname === "/llms-full.txt" }), { "Content-Type": "text/plain; charset=utf-8", "Cache-Control": "no-cache, must-revalidate" }, { request });
   }
-  if (requestUrl.pathname === "/robots.txt") return sendBody(response, 200, renderRobots(config, siteOrigin), { "Content-Type": "text/plain; charset=utf-8", "Cache-Control": "no-cache, must-revalidate" }, { request });
-  if (requestUrl.pathname === "/sitemap.xml") {
+  if (pathname === "/robots.txt") return sendBody(response, 200, renderRobots(config, siteOrigin), { "Content-Type": "text/plain; charset=utf-8", "Cache-Control": "no-cache, must-revalidate" }, { request });
+  if (pathname === "/sitemap.xml") {
     const { documents } = await loadIndex();
     return sendBody(response, 200, renderSitemap(documents, siteOrigin), { "Content-Type": "application/xml; charset=utf-8", "Cache-Control": "no-cache, must-revalidate" }, { request });
   }
 
-  if (requestUrl.pathname === `/${SKILL_ARCHIVE_PATH}`) {
+  if (pathname === `/${SKILL_ARCHIVE_PATH}`) {
     const archive = await createSkillArchive(rootDir);
     return sendBody(response, 200, archive, {
       "Content-Type": "application/zip",
@@ -798,10 +971,10 @@ async function handleRequest(request, response, options = {}) {
     }, { request });
   }
 
-  const vendorPath = assets.vendorResourcePath(requestUrl.pathname);
-  if (!STATIC_RESOURCE_PATHS.has(requestUrl.pathname) && !vendorPath) return jsonResponse(response, 404, { error: "页面不存在" }, { request, cacheControl: "no-store" });
+  const vendorPath = assets.vendorResourcePath(pathname);
+  if (!STATIC_RESOURCE_PATHS.has(pathname) && !vendorPath) return jsonResponse(response, 404, { error: "页面不存在" }, { request, cacheControl: "no-store" });
   let staticPath;
-  try { staticPath = await resolveExistingFile(rootDir, vendorPath || requestUrl.pathname.slice(1)); } catch (error) {
+  try { staticPath = await resolveExistingFile(rootDir, vendorPath || pathname.slice(1)); } catch (error) {
     if (error.statusCode) return jsonResponse(response, error.statusCode, { error: error.publicMessage }, { request, cacheControl: "no-store" });
     throw error;
   }
