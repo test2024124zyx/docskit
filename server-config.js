@@ -33,6 +33,7 @@ const SEARCH_CACHE_SIZE = 50;
 const DEFAULT_INDEX_BYTES = 160 * 1024 * 1024;
 const DEFAULT_RENDER_CACHE_BYTES = 32 * 1024 * 1024;
 const INDEX_RETRY_DELAY_MS = 2000;
+const CONFIG_RETRY_DELAY_MS = 1000;
 const MAX_RENDER_CACHE_ENTRIES = 200;
 const SKILL_INSTALL_PATH = "skills/install.md";
 const SKILL_ARCHIVE_PATH = "docskit-doc-writing.zip";
@@ -164,6 +165,21 @@ const DEFAULT_CONFIG = {
 };
 
 const configCache = new Map();
+const configInflight = new Map();
+let configReadSequence = 0;
+
+function configValidationError(message) {
+  const error = new Error(message);
+  error.isConfigValidation = true;
+  return error;
+}
+
+function summarizeConfigError(error) {
+  if (error instanceof SyntaxError) return "JSON 语法无效";
+  if (typeof error?.code === "string" && error.code) return `文件读取失败（${error.code}）`;
+  if (error?.isConfigValidation) return error.message;
+  return "配置校验失败";
+}
 
 function parseArgs(argv) {
   const args = {};
@@ -226,36 +242,37 @@ function normalizeCodeConfig(value) {
 }
 
 // 白名单只接受来源（origin），避免配置项携带路径后与合同声明产生歧义。
-function normalizeProxyOrigin(value) {
-  if (typeof value !== "string" || !value.trim()) throw new Error("api.proxy.allow 必须是 HTTP(S) 来源地址");
+function normalizeProxyOrigin(value, index) {
+  const label = Number.isInteger(index) ? `api.proxy.allow[${index}]` : "api.proxy.allow";
+  if (typeof value !== "string" || !value.trim()) throw configValidationError(`${label} 必须是 HTTP(S) 来源地址`);
   let parsed;
   try { parsed = new URL(value.trim()); }
-  catch { throw new Error(`api.proxy.allow 地址无效：${value}`); }
+  catch { throw configValidationError(`${label} 必须是有效的 HTTP(S) 来源地址`); }
   if (!["http:", "https:"].includes(parsed.protocol) || parsed.username || parsed.password || parsed.pathname !== "/" || parsed.search || parsed.hash) {
-    throw new Error(`api.proxy.allow 只接受不含路径、查询和凭据的 HTTP(S) 来源：${value}`);
+    throw configValidationError(`${label} 只接受不含路径、查询和凭据的 HTTP(S) 来源`);
   }
   return parsed.origin;
 }
 
 function normalizeProxyOrigins(value) {
   if (value === undefined) return [];
-  if (!Array.isArray(value)) throw new Error("api.proxy.allow 必须是数组");
-  const origins = [...new Set(value.map(normalizeProxyOrigin))];
-  if (origins.length > MAX_PROXY_ORIGINS) throw new Error(`api.proxy.allow 不能超过 ${MAX_PROXY_ORIGINS} 项`);
-  if (Buffer.byteLength(origins.join(" ")) > MAX_PROXY_ORIGIN_BYTES) throw new Error(`api.proxy.allow 超过 ${MAX_PROXY_ORIGIN_BYTES} 字节`);
+  if (!Array.isArray(value)) throw configValidationError("api.proxy.allow 必须是数组");
+  const origins = [...new Set(value.map((item, index) => normalizeProxyOrigin(item, index)))];
+  if (origins.length > MAX_PROXY_ORIGINS) throw configValidationError(`api.proxy.allow 不能超过 ${MAX_PROXY_ORIGINS} 项`);
+  if (Buffer.byteLength(origins.join(" ")) > MAX_PROXY_ORIGIN_BYTES) throw configValidationError(`api.proxy.allow 超过 ${MAX_PROXY_ORIGIN_BYTES} 字节`);
   return origins;
 }
 
 function normalizeProxyBytes(value, fallback, maxBytes, label) {
   if (value === undefined) return fallback;
-  if (!Number.isSafeInteger(value) || value <= 0 || value > maxBytes) throw new Error(`${label} 必须是 1-${maxBytes} 之间的整数`);
+  if (!Number.isSafeInteger(value) || value <= 0 || value > maxBytes) throw configValidationError(`${label} 必须是 1-${maxBytes} 之间的整数`);
   return value;
 }
 
 function normalizeProxyTimeout(value) {
   if (value === undefined) return DEFAULT_PROXY_TIMEOUT_MS;
   if (!Number.isSafeInteger(value) || value < MIN_PROXY_TIMEOUT_MS || value > MAX_PROXY_TIMEOUT_MS) {
-    throw new Error(`api.proxy.timeoutMs 必须是 ${MIN_PROXY_TIMEOUT_MS}-${MAX_PROXY_TIMEOUT_MS} 之间的整数`);
+    throw configValidationError(`api.proxy.timeoutMs 必须是 ${MIN_PROXY_TIMEOUT_MS}-${MAX_PROXY_TIMEOUT_MS} 之间的整数`);
   }
   return value;
 }
@@ -263,7 +280,7 @@ function normalizeProxyTimeout(value) {
 function normalizeProxyConcurrency(value) {
   if (value === undefined) return DEFAULT_PROXY_MAX_CONCURRENT;
   if (!Number.isSafeInteger(value) || value < 1 || value > MAX_PROXY_CONCURRENT) {
-    throw new Error(`api.proxy.maxConcurrent 必须是 1-${MAX_PROXY_CONCURRENT} 之间的整数`);
+    throw configValidationError(`api.proxy.maxConcurrent 必须是 1-${MAX_PROXY_CONCURRENT} 之间的整数`);
   }
   return value;
 }
@@ -343,14 +360,14 @@ function normalizeRelative(value) {
 function normalizeHome(value) {
   if (value === undefined || value === null || value === "") return "";
   if (typeof value !== "string" || value.includes("\0") || value.split(/[\\/]/).includes("..") || !/\.(md|markdown)$/i.test(value)) {
-    throw new Error("首页必须是文档目录中的 Markdown 路径");
+    throw configValidationError("首页必须是文档目录中的 Markdown 路径");
   }
   return normalizeRelative(value);
 }
 
 function normalizeByteBudget(value, fallback) {
   if (value === undefined) return fallback;
-  if (!Number.isSafeInteger(value) || value <= 0) throw new Error("字节预算必须为正整数");
+  if (!Number.isSafeInteger(value) || value <= 0) throw configValidationError("字节预算必须为正整数");
   return value;
 }
 
@@ -417,7 +434,10 @@ function mergeConfig(source) {
     site: {
       ...DEFAULT_CONFIG.site,
       ...siteInput,
-      url: normalizeSiteUrl(siteInput.url),
+      url: (() => {
+        try { return normalizeSiteUrl(siteInput.url); }
+        catch (error) { throw configValidationError(error.message); }
+      })(),
       brand: { ...DEFAULT_CONFIG.site.brand, ...brand },
       themeColor: normalizeColorValue(siteInput.themeColor),
       seo: { ...DEFAULT_CONFIG.site.seo, ...seo, themeColor: normalizeColorValue(seo.themeColor) },
@@ -459,45 +479,106 @@ function configFileSignature(stat) {
   return [stat.dev, stat.ino, stat.size, stat.mtimeMs, stat.ctimeMs].join(":");
 }
 
-async function readConfigFile(configPath) {
+function isTransientConfigError(error, readError) {
+  if (readError) return Boolean(readError.code) && readError.code !== "ENOENT";
+  return typeof error?.code === "string" && error.code.length > 0;
+}
+
+async function readConfigFile(configPath, options = {}) {
+  const now = typeof options.now === "function" ? options.now : Date.now;
+  const retryDelayMs = Number.isFinite(options.retryDelayMs) && options.retryDelayMs >= 0
+    ? options.retryDelayMs : CONFIG_RETRY_DELAY_MS;
+  const readOrder = ++configReadSequence;
   let fileSignature;
   let readError;
   try {
     const fileStat = await fsp.stat(configPath);
     fileSignature = configFileSignature(fileStat);
   } catch (error) {
-    fileSignature = `${error.code || "error"}:${error.message}`;
+    fileSignature = `stat-error:${error.code || "error"}`;
     readError = error;
   }
   const cached = configCache.get(configPath);
   if (cached && cached.signature === fileSignature) {
-    if (cached.error && !cached.valid) throw cached.error;
-    return cached.value;
-  }
-  try {
-    if (readError) throw readError;
-    const value = JSON.parse(await fsp.readFile(configPath, "utf8"));
-    if (!isObject(value)) throw new Error("配置根节点必须是对象");
-    if (value.docsDir !== undefined && (typeof value.docsDir !== "string" || !value.docsDir.trim() || value.docsDir.includes("\0"))) {
-      throw new Error("docsDir 必须是非空目录路径");
+    if (!cached.transient || now() < cached.retryAt) {
+      if (cached.error && !cached.valid) throw cached.error;
+      return cached.value;
     }
-    // 完整校验之后再替换已发布配置，避免无效热更新切回默认文档目录。
-    mergeConfig(value);
-    configCache.set(configPath, { signature: fileSignature, value, valid: true, error: null });
-    return value;
-  } catch (error) {
-    if (readError?.code === "ENOENT" && !cached?.valid) {
-      configCache.set(configPath, { signature: fileSignature, value: {}, valid: true, error: null });
-      return {};
-    }
-    const failure = new Error("站点配置无效或无法读取", { cause: error });
-    failure.statusCode = 503;
-    failure.publicMessage = failure.message;
-    console.warn(`配置更新失败${cached?.valid ? "，继续使用上一份有效配置" : ""}：${error.message}`);
-    configCache.set(configPath, { signature: fileSignature, value: cached?.value || {}, valid: cached?.valid || false, error: failure });
-    if (!cached?.valid) throw failure;
-    return cached.value;
   }
+  // 同一配置路径且同一文件签名的并发读取合并为一次 I/O，避免暂态失败时请求风暴；
+  // 不同文件签名允许并发读取，并由单调提交顺序保证迟到的旧读取不会覆盖新快照。
+  const inflightKey = `${configPath}\0${fileSignature}`;
+  const existingInflight = configInflight.get(inflightKey);
+  if (existingInflight && existingInflight.readOrder >= (cached?.commitOrder || 0)) {
+    return existingInflight.promise;
+  }
+  let run;
+  run = (async () => {
+    try {
+      if (readError) throw readError;
+      const value = JSON.parse(await fsp.readFile(configPath, "utf8"));
+      if (!isObject(value)) throw configValidationError("配置根节点必须是对象");
+      if (value.docsDir !== undefined && (typeof value.docsDir !== "string" || !value.docsDir.trim() || value.docsDir.includes("\0"))) {
+        throw configValidationError("docsDir 必须是非空目录路径");
+      }
+      // 完整校验之后再替换已发布配置，避免无效热更新切回默认文档目录。
+      mergeConfig(value);
+      const latest = configCache.get(configPath);
+      if (!latest || readOrder >= (latest.commitOrder || 0)) {
+        configCache.set(configPath, {
+          signature: fileSignature,
+          value,
+          valid: true,
+          error: null,
+          transient: false,
+          retryAt: 0,
+          commitOrder: readOrder
+        });
+      }
+      return value;
+    } catch (error) {
+      const latest = configCache.get(configPath);
+      if (latest && readOrder < (latest.commitOrder || 0)) {
+        if (latest.valid) return latest.value;
+        if (latest.error) throw latest.error;
+      }
+      if (readError?.code === "ENOENT" && !latest?.valid) {
+        configCache.set(configPath, {
+          signature: fileSignature,
+          value: {},
+          valid: true,
+          error: null,
+          transient: false,
+          retryAt: 0,
+          commitOrder: readOrder
+        });
+        return {};
+      }
+      const diagnostic = summarizeConfigError(error);
+      const sanitizedCause = new Error(diagnostic);
+      if (typeof error?.code === "string" && error.code) sanitizedCause.code = error.code;
+      const failure = new Error("站点配置无效或无法读取", { cause: sanitizedCause });
+      failure.statusCode = 503;
+      failure.publicMessage = failure.message;
+      const transient = isTransientConfigError(error, readError);
+      console.warn(`配置更新失败${latest?.valid ? "，继续使用上一份有效配置" : ""}：${diagnostic}`);
+      configCache.set(configPath, {
+        signature: fileSignature,
+        value: latest?.value || {},
+        valid: latest?.valid || false,
+        error: failure,
+        transient,
+        retryAt: transient ? now() + retryDelayMs : 0,
+        commitOrder: readOrder
+      });
+      if (!latest?.valid) throw failure;
+      return latest.value;
+    } finally {
+      if (configInflight.get(inflightKey)?.promise === run) configInflight.delete(inflightKey);
+    }
+  })();
+  if (!readError) configInflight.set(inflightKey, { readOrder, promise: run });
+  return run;
 }
 
 function configFileStatus(configPath) {
@@ -544,6 +625,7 @@ module.exports = {
   DEFAULT_INDEX_BYTES,
   DEFAULT_RENDER_CACHE_BYTES,
   INDEX_RETRY_DELAY_MS,
+  CONFIG_RETRY_DELAY_MS,
   MAX_RENDER_CACHE_ENTRIES,
   SKILL_INSTALL_PATH,
   SKILL_ARCHIVE_PATH,
@@ -603,6 +685,7 @@ module.exports = {
   resolveFromRoot,
   pathSetting,
   configFileSignature,
+  summarizeConfigError,
   readConfigFile,
   configFileStatus,
   loadConfig,

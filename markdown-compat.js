@@ -240,6 +240,10 @@ function parseSingleCodeBlock(body) {
   if (!opening) return null;
   const fence = { character: opening[1][0], length: opening[1].length };
   if (!fenceClose(lines[lines.length - 1], fence)) return null;
+  // 若中间行已关闭围栏，说明标签页包含多块或混合正文，不能合并为单一代码块。
+  for (let index = 1; index < lines.length - 1; index += 1) {
+    if (fenceClose(lines[index], fence)) return null;
+  }
   return { language: opening[2] || "text", code: lines.slice(1, -1).join("\n") };
 }
 
@@ -551,7 +555,8 @@ function prepare(source, resolvers = {}) {
 function restore(html, prepared) {
   let result = String(html || "");
   for (const [token, block] of prepared?.blocks || []) {
-    result = result.replace(new RegExp(`<p>\\s*${token}\\s*</p>`, "g"), block);
+    // 使用函数回调返回原文，避免 HTML 中的 $$、$& 等被当作替换模板解析。
+    result = result.replace(new RegExp(`<p>\\s*${token}\\s*</p>`, "g"), () => block);
     result = result.split(token).join(block);
   }
   return result;
@@ -592,6 +597,7 @@ function renderInlineHtml(source, index, resolvers = {}) {
   const tag = match[1].toLowerCase();
   const closing = raw.startsWith("</");
   const nextIndex = index + raw.length;
+  if (tag === "a" && resolvers.allowLinks === false) return null;
   if (closing) {
     if (ALLOWED_TAG_SET.has(tag)) return { html: `</${tag}>`, nextIndex };
     return { ...inlineFallback(raw), nextIndex };

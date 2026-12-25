@@ -24,6 +24,7 @@
   // 代码、图表、链接和表单等区域不参与批注，避免破坏语法高亮与交互。
   const EXCLUDED_SELECTOR = ".code-block, pre, code, .markdown-diagram, .api-reference, .doc-meta, button, a, input, textarea, select, .annotation-toolbar, .annotation-editor, .annotation-panel, .annotation-highlight";
 
+  let configuredScope = "";
   let state = null;
   let toolbar = null;
   let toolbarButton = null;
@@ -81,7 +82,62 @@
     return Number.isNaN(date.getTime()) ? "" : date.toLocaleDateString(DATE_LOCALE);
   }
 
-  // ---------- 存储 ----------
+  // ---------- 存储与站点分区 ----------
+
+  function normalizeSiteScope(value) {
+    const raw = String(value || "").trim().replace(/\\/g, "/").split(/[?#]/)[0];
+    if (!raw || raw === "/") return "/";
+    const cleaned = raw.replace(/^\/+|\/+$/g, "");
+    return cleaned ? `/${cleaned}/` : "/";
+  }
+
+  function inferScopeFromLocation(documentPath) {
+    try {
+      const staticEl = root.document?.getElementById?.("docskit-static-data");
+      if (staticEl?.textContent) {
+        const parsed = JSON.parse(staticEl.textContent);
+        if (typeof parsed?.staticBuild?.base === "string" && parsed.staticBuild.base.trim()) {
+          return normalizeSiteScope(parsed.staticBuild.base);
+        }
+      }
+    } catch { /* 忽略无效静态数据 */ }
+    const pathname = String(root.location?.pathname || "/");
+    if (pathname === "/" || pathname === "/index.html") return "/";
+    const normalizedDoc = String(documentPath || state?.path || "").replace(/\\/g, "/").replace(/^\/+/, "");
+    if (normalizedDoc) {
+      const withoutExt = normalizedDoc.replace(/\.(?:md|markdown)$/i, "");
+      const htmlPath = withoutExt.toLowerCase() === "index" ? `${normalizedDoc}.html` : `${withoutExt}.html`;
+      let decodedPath = pathname;
+      try { decodedPath = decodeURIComponent(pathname); } catch { /* 保留原路径 */ }
+      for (const suffix of [`/${htmlPath}`, `/${normalizedDoc}`]) {
+        if (decodedPath.toLowerCase().endsWith(suffix.toLowerCase())) {
+          const prefix = decodedPath.slice(0, decodedPath.length - suffix.length);
+          return normalizeSiteScope(prefix || "/");
+        }
+      }
+    }
+    const dir = pathname.endsWith("/") ? pathname : pathname.slice(0, pathname.lastIndexOf("/") + 1);
+    return normalizeSiteScope(dir || "/");
+  }
+
+  function getSiteScope(documentPath) {
+    if (configuredScope) return configuredScope;
+    if (typeof root.DocsKitSiteScope === "string" && root.DocsKitSiteScope.trim()) {
+      return normalizeSiteScope(root.DocsKitSiteScope);
+    }
+    return inferScopeFromLocation(documentPath);
+  }
+
+  function setSiteScope(scope) {
+    configuredScope = scope ? normalizeSiteScope(scope) : "";
+    return getSiteScope();
+  }
+
+  function storageKey(documentPath) {
+    const scope = getSiteScope(documentPath);
+    // 根站点保持历史键名兼容，非根子路径站点按规范化基路径严格隔离，避免不同站点数据串库。
+    return scope === "/" ? STORAGE_KEY : `${STORAGE_KEY}:${scope}`;
+  }
 
   function isValidAnnotation(item) {
     return Boolean(item)
@@ -95,9 +151,9 @@
       && item.end > item.start;
   }
 
-  function readItems() {
+  function readItemsFromKey(key) {
     try {
-      const raw = root.localStorage.getItem(STORAGE_KEY);
+      const raw = root.localStorage.getItem(key);
       if (!raw) return [];
       const parsed = JSON.parse(raw);
       const items = Array.isArray(parsed) ? parsed : Array.isArray(parsed.items) ? parsed.items : [];
@@ -105,9 +161,19 @@
     } catch { return []; }
   }
 
-  function writeItems(items) {
+  function readItems(documentPath) {
+    return readItemsFromKey(storageKey(documentPath));
+  }
+
+  function listLegacyAnnotations(pathName) {
+    const items = readItemsFromKey(STORAGE_KEY);
+    return (typeof pathName === "string" ? items.filter((item) => item.path === pathName) : items)
+      .map((item) => ({ ...item }));
+  }
+
+  function writeItems(items, documentPath) {
     try {
-      root.localStorage.setItem(STORAGE_KEY, JSON.stringify({ version: STORE_VERSION, items }));
+      root.localStorage.setItem(storageKey(documentPath), JSON.stringify({ version: STORE_VERSION, items }));
       persistenceFailed = false;
       return true;
     } catch {
@@ -118,7 +184,7 @@
   }
 
   function listAnnotations(pathName) {
-    return readItems()
+    return readItems(pathName)
       .filter((item) => item.path === pathName)
       .map((item) => ({ ...item }));
   }
@@ -129,7 +195,7 @@
     const note = clampText(entry.note, MAX_NOTE_LENGTH).trim();
     if (!quote.trim() || !note) return null;
     if (!Number.isInteger(entry.start) || !Number.isInteger(entry.end) || entry.start < 0 || entry.end <= entry.start) return null;
-    const items = readItems();
+    const items = readItems(entry.path);
     if (items.filter((item) => item.path === entry.path).length >= MAX_ANNOTATIONS_PER_DOCUMENT) return null;
     if (items.length >= MAX_ANNOTATIONS_TOTAL) return null;
     const now = Date.now();
@@ -146,7 +212,7 @@
       updatedAt: now
     };
     items.push(annotation);
-    writeItems(items);
+    writeItems(items, entry.path);
     if (state && state.path === annotation.path) {
       // 写入失败时仍把新批注加入当前页状态，保证本页立即可见。
       state.annotations.push(annotation);
@@ -165,7 +231,7 @@
     if (target) {
       target.note = text;
       target.updatedAt = Date.now();
-      writeItems(items);
+      writeItems(items, target.path);
     }
     const local = state?.annotations.find((item) => item.id === id) || null;
     if (local) {
@@ -265,7 +331,21 @@
     return index;
   }
 
-  function scoreCandidate(text, annotation, start) {
+  function isRangeInExcludedArea(index, start, end) {
+    if (!index || !Array.isArray(index.nodes)) return false;
+    for (const entry of index.nodes) {
+      const length = (entry.node.nodeValue || "").length;
+      if (!length) continue;
+      const nodeEnd = entry.start + length;
+      if (nodeEnd <= start) continue;
+      if (entry.start >= end) break;
+      const parent = entry.node.parentElement;
+      if (!parent || parent.closest?.(EXCLUDED_SELECTOR)) return true;
+    }
+    return false;
+  }
+
+  function scoreContext(text, annotation, start) {
     let score = 0;
     const prefix = annotation.prefix || "";
     const suffix = annotation.suffix || "";
@@ -279,27 +359,64 @@
       if (after === suffix) score += 6;
       else if (commonPrefixLength(after, suffix) >= PARTIAL_CONTEXT_LENGTH) score += 2;
     }
-    // 上下文优先；完全相同上下文时，原始偏移只作为决胜依据。
-    if (start === annotation.start) score += 1;
     return score;
   }
 
-  function locateAnnotation(text, annotation) {
+  function locateAnnotation(index, annotation) {
+    const text = typeof index === "string" ? index : (index?.text || "");
     const quote = annotation.quote;
     if (!quote) return null;
-    // 统一按上下文评分选择候选，避免文档前部插入相同引文时锚定到错误位置。
-    let index = text.indexOf(quote);
-    let best = null;
-    let guard = 0;
-    while (index !== -1 && guard < MAX_ANCHOR_CANDIDATES) {
-      const score = scoreCandidate(text, annotation, index);
-      if (!best || score > best.score || (score === best.score && Math.abs(index - annotation.start) < Math.abs(best.start - annotation.start))) {
-        best = { start: index, score };
-      }
-      index = text.indexOf(quote, index + 1);
-      guard += 1;
+    const targetStart = Number.isInteger(annotation.start) ? annotation.start : 0;
+    const candidateOffsets = new Set();
+    // 始终优先纳入原始精确偏移，避免重复引文超过 200 处时漏掉原始位置。
+    if (targetStart >= 0 && text.slice(targetStart, targetStart + quote.length) === quote) {
+      candidateOffsets.add(targetStart);
     }
-    return best ? { start: best.start, end: best.start + quote.length } : null;
+    const halfBudget = Math.floor(MAX_ANCHOR_CANDIDATES / 2);
+    // 围绕原始偏移向前后扩展扫描，覆盖文档前部增删导致偏移移动的场景。
+    let forward = text.indexOf(quote, Math.max(0, targetStart + 1));
+    let forwardCount = 0;
+    while (forward !== -1 && forwardCount < halfBudget) {
+      candidateOffsets.add(forward);
+      forward = text.indexOf(quote, forward + 1);
+      forwardCount += 1;
+    }
+    let backward = targetStart > 0 ? text.lastIndexOf(quote, Math.min(text.length, targetStart - 1)) : -1;
+    let backwardCount = 0;
+    while (backward !== -1 && backwardCount < halfBudget) {
+      candidateOffsets.add(backward);
+      backward = backward > 0 ? text.lastIndexOf(quote, backward - 1) : -1;
+      backwardCount += 1;
+    }
+    // 兜底从文档开头收集少量候选，应对文档大幅删减使原偏移远离正文末尾的情况。
+    let head = text.indexOf(quote);
+    let headCount = 0;
+    while (head !== -1 && headCount < halfBudget) {
+      candidateOffsets.add(head);
+      head = text.indexOf(quote, head + 1);
+      headCount += 1;
+    }
+    const validCandidates = [];
+    for (const start of candidateOffsets) {
+      // 恢复阶段与创建阶段遵守相同的交互区域约束，不得包裹链接或代码区域。
+      if (typeof index !== "string" && isRangeInExcludedArea(index, start, start + quote.length)) continue;
+      validCandidates.push({
+        start,
+        contextScore: scoreContext(text, annotation, start),
+        exactOffset: start === targetStart,
+        distance: Math.abs(start - targetStart)
+      });
+    }
+    if (!validCandidates.length) return null;
+    validCandidates.sort((left, right) => {
+      if (right.contextScore !== left.contextScore) return right.contextScore - left.contextScore;
+      if (left.exactOffset !== right.exactOffset) return left.exactOffset ? -1 : 1;
+      return left.distance - right.distance;
+    });
+    const best = validCandidates[0];
+    // 当原位置已失效、全文存在多处相同引文且没有任何上下文匹配时，判定为歧义失效而非错挂到无关段落。
+    if (!best.exactOffset && best.contextScore === 0 && validCandidates.length > 1) return null;
+    return { start: best.start, end: best.start + quote.length };
   }
 
   function locateTextPosition(nodes, offset, isEnd) {
@@ -354,12 +471,13 @@
 
   function clearHighlights() {
     if (!state?.root) return;
-    // 反向展开，先处理嵌套的内层高亮，再还原外层。
+    // 反向展开并保留内部子节点，避免销毁与其他高亮模块（如文内查找）嵌套的节点。
     const marks = Array.from(state.root.querySelectorAll(".annotation-highlight")).reverse();
     for (const mark of marks) {
       const parent = mark.parentNode;
       if (!parent) continue;
-      parent.replaceChild(root.document.createTextNode(mark.textContent || ""), mark);
+      while (mark.firstChild) parent.insertBefore(mark.firstChild, mark);
+      parent.removeChild(mark);
       parent.normalize?.();
     }
   }
@@ -371,7 +489,7 @@
     // 每条批注重新建立文本索引，保证重叠批注和节点拆分后的偏移始终准确。
     for (const annotation of [...state.annotations].sort((left, right) => left.start - right.start)) {
       const index = buildTextIndex(state.root);
-      const position = locateAnnotation(index.text, annotation);
+      const position = locateAnnotation(index, annotation);
       if (!position) {
         unresolved.add(annotation.id);
         continue;
@@ -855,9 +973,12 @@
     teardown,
     renderActions,
     listAnnotations,
+    listLegacyAnnotations,
     addAnnotation,
     updateAnnotation,
     removeAnnotation,
+    getSiteScope,
+    setSiteScope,
     MAX_ANNOTATIONS_PER_DOCUMENT,
     MAX_NOTE_LENGTH
   };

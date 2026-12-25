@@ -3,6 +3,7 @@
 const fs = require("node:fs");
 const fsp = fs.promises;
 const path = require("node:path");
+const { createHash } = require("node:crypto");
 const { pipeline } = require("node:stream/promises");
 const { classifyAsset, fileNameFromPath, mediaMimeType, MEDIA_MIME_TYPES } = require("./media-types");
 const {
@@ -58,6 +59,14 @@ const MIME_TYPES = {
 // SVG 仍作为图片直接提供，但禁止脚本、对象和外部资源，降低不可信 SVG 的存储型 XSS 风险。
 const SVG_ASSET_CONTENT_SECURITY_POLICY = "default-src 'none'; base-uri 'none'; frame-ancestors 'none'; script-src 'none'; object-src 'none'; img-src 'self' data:; style-src 'unsafe-inline'; font-src data:; sandbox";
 const SWAGGER_UI_FILES = Object.freeze(["swagger-ui-bundle.js", "swagger-ui.css", "oauth2-redirect.html", "oauth2-redirect.js"]);
+// 小于等于 512 KiB 的文件直接按内容计算 SHA-256 强 ETag（不依赖 mtime/ctime）；
+// 512 KiB 至 4 MiB 的文件分块计算内容摘要并按完整 stat 签名做有界缓存；
+// 超过 4 MiB 的大媒体不逐次全量摘要，改用弱 ETag，保守避免强 If-Range 拼接错版本。
+const DIRECT_HASH_MAX_BYTES = 512 * 1024;
+const STRONG_ETAG_MAX_BYTES = 4 * 1024 * 1024;
+const STRONG_ETAG_CACHE_MAX_ENTRIES = 128;
+const HASH_CHUNK_BYTES = 64 * 1024;
+const strongEtagCache = new Map();
 
 function vendorResourcePath(pathname) {
   if (pathname === "/vendor/highlight.min.js") return "dist/vendor/highlight.min.js";
@@ -124,13 +133,121 @@ function contentDisposition(filename, disposition) {
   return `${disposition}; filename="${fallback}"; filename*=UTF-8''${encodeURIComponent(safeName)}`;
 }
 
-function rangeValidatorMatches(value, etag, modifiedAt) {
+async function hashFileContent(filePath, size) {
+  const hash = createHash("sha256");
+  if (size <= HASH_CHUNK_BYTES) {
+    hash.update(await fsp.readFile(filePath));
+    return hash.digest("hex");
+  }
+  const handle = await fsp.open(filePath, "r");
+  try {
+    const buffer = Buffer.allocUnsafe(HASH_CHUNK_BYTES);
+    let offset = 0;
+    while (offset < size) {
+      const { bytesRead } = await handle.read(buffer, 0, Math.min(HASH_CHUNK_BYTES, size - offset), offset);
+      if (bytesRead <= 0) break;
+      hash.update(buffer.subarray(0, bytesRead));
+      offset += bytesRead;
+    }
+  } finally {
+    await handle.close();
+  }
+  return hash.digest("hex");
+}
+
+async function computeFileEtag(filePath, stat, options = {}) {
+  const strongLimit = Number.isFinite(options.strongEtagMaxBytes) ? options.strongEtagMaxBytes : STRONG_ETAG_MAX_BYTES;
+  if (stat.size > strongLimit) {
+    return `W/"${stat.size.toString(16)}-${Math.trunc(stat.mtimeMs).toString(16)}"`;
+  }
+  if (stat.size <= DIRECT_HASH_MAX_BYTES) {
+    const digest = await hashFileContent(filePath, stat.size);
+    return `"${digest.slice(0, 32)}-${stat.size.toString(16)}"`;
+  }
+  const cacheKey = `${path.resolve(filePath)}:${stat.dev}:${stat.ino}:${stat.size}:${stat.mtimeMs}:${stat.ctimeMs}`;
+  if (strongEtagCache.has(cacheKey)) {
+    const cached = strongEtagCache.get(cacheKey);
+    strongEtagCache.delete(cacheKey);
+    strongEtagCache.set(cacheKey, cached);
+    return cached;
+  }
+  const digest = await hashFileContent(filePath, stat.size);
+  const etag = `"${digest.slice(0, 32)}-${stat.size.toString(16)}"`;
+  strongEtagCache.set(cacheKey, etag);
+  if (strongEtagCache.size > STRONG_ETAG_CACHE_MAX_ENTRIES) {
+    strongEtagCache.delete(strongEtagCache.keys().next().value);
+  }
+  return etag;
+}
+
+function normalizeWeakTag(tag) {
+  const trimmed = String(tag || "").trim();
+  if (!trimmed) return null;
+  const opaque = trimmed.startsWith("W/") ? trimmed.slice(2) : trimmed;
+  if (opaque.length < 2 || !opaque.startsWith('"') || !opaque.endsWith('"')) return null;
+  return opaque;
+}
+
+// RFC 9110 §13.1.2 / §8.8.3：支持通配符 *、带引号逗号的实体标记列表及弱比较。
+function parseIfNoneMatch(headerValue) {
+  if (headerValue === undefined || headerValue === null) return null;
+  const raw = (Array.isArray(headerValue) ? headerValue.join(",") : String(headerValue)).trim();
+  if (!raw) return null;
+  if (raw === "*") return { wildcard: true, tags: [] };
+  const tags = [];
+  let index = 0;
+  while (index < raw.length) {
+    while (index < raw.length && (raw[index] === " " || raw[index] === "\t" || raw[index] === ",")) index += 1;
+    if (index >= raw.length) break;
+    if (raw.startsWith("W/", index)) index += 2;
+    if (raw[index] !== '"') {
+      const nextComma = raw.indexOf(",", index);
+      if (nextComma < 0) break;
+      index = nextComma + 1;
+      continue;
+    }
+    const closing = raw.indexOf('"', index + 1);
+    if (closing < 0) break;
+    const opaque = raw.slice(index, closing + 1);
+    index = closing + 1;
+    while (index < raw.length && (raw[index] === " " || raw[index] === "\t")) index += 1;
+    if (index < raw.length && raw[index] !== ",") {
+      const nextComma = raw.indexOf(",", index);
+      if (nextComma < 0) break;
+      index = nextComma + 1;
+      continue;
+    }
+    tags.push(opaque);
+    if (raw[index] === ",") index += 1;
+  }
+  return { wildcard: false, tags };
+}
+
+function ifNoneMatchMatches(headerValue, currentEtag) {
+  const currentOpaque = normalizeWeakTag(currentEtag);
+  if (!currentOpaque) return false;
+  const parsed = parseIfNoneMatch(headerValue);
+  if (!parsed) return false;
+  if (parsed.wildcard) return true;
+  return parsed.tags.includes(currentOpaque);
+}
+
+function rangeValidatorMatches(value, etag, modifiedAt, nowMs = Date.now()) {
   if (!value) return true;
-  if (value.startsWith('"')) return value === etag;
-  if (value.startsWith("W/")) return false;
-  const timestamp = Date.parse(value);
-  // HTTP 日期精确到秒，与响应的 Last-Modified 保持一致。
-  return Number.isFinite(timestamp) && Math.floor(modifiedAt / 1000) <= Math.floor(timestamp / 1000);
+  const trimmed = String(value).trim();
+  if (!trimmed) return true;
+  if (trimmed.startsWith('"')) {
+    return Boolean(etag) && !String(etag).startsWith("W/") && trimmed === etag;
+  }
+  if (trimmed.startsWith("W/")) return false;
+  const timestamp = Date.parse(trimmed);
+  if (!Number.isFinite(timestamp) || !Number.isFinite(modifiedAt)) return false;
+  // RFC 9110 §13.1.5 / §8.8.2.2：日期型 If-Range 需要与 Last-Modified 秒级精确一致，
+  // 且与响应生成时间至少相差 1 秒，才能作为强验证器放行分片续传。
+  const modifiedSec = Math.floor(modifiedAt / 1000);
+  const requestedSec = Math.floor(timestamp / 1000);
+  const responseSec = Math.floor(nowMs / 1000);
+  return modifiedSec === requestedSec && (responseSec - modifiedSec) >= 1;
 }
 
 async function sendFile(response, filePath, options = {}) {
@@ -145,9 +262,14 @@ async function sendFile(response, filePath, options = {}) {
   if (Number.isFinite(options.maxBytes) && stat.size > options.maxBytes) throw createHttpError(413, "资源过大");
   const type = MIME_TYPES[path.extname(filePath).toLowerCase()] || mediaMimeType(filePath) || "application/octet-stream";
   const isSvg = path.extname(filePath).toLowerCase() === ".svg";
-  const etag = `"${stat.size.toString(16)}-${Math.trunc(stat.mtimeMs).toString(16)}"`;
+  const etag = await computeFileEtag(filePath, stat, options);
   const requestHeaders = options.request?.headers || {};
-  const range = rangeValidatorMatches(requestHeaders["if-range"], etag, stat.mtimeMs)
+  const method = String(options.request?.method || "GET").toUpperCase();
+  const isGet = method === "GET";
+  const isHead = method === "HEAD";
+  const nowMs = typeof options.now === "function" ? options.now() : Date.now();
+  // RFC 9110 §14.2：Range / If-Range 仅作用于 GET，HEAD 忽略范围请求并返回完整资源元信息。
+  const range = isGet && rangeValidatorMatches(requestHeaders["if-range"], etag, stat.mtimeMs, nowMs)
     ? parseByteRange(requestHeaders.range, stat.size) : null;
   const headers = responseHeaders({
     "Content-Type": type,
@@ -159,8 +281,13 @@ async function sendFile(response, filePath, options = {}) {
     ...(isSvg ? { "Content-Security-Policy": SVG_ASSET_CONTENT_SECURITY_POLICY, "Content-Disposition": "inline" } : {}),
     ...(options.contentDisposition ? { "Content-Disposition": contentDisposition(filePath, options.contentDisposition) } : {})
   });
-  const modifiedSince = Date.parse(options.request?.headers?.["if-modified-since"] || "");
-  if (options.request?.headers?.["if-none-match"] === etag || (!options.request?.headers?.["if-none-match"] && Number.isFinite(modifiedSince) && stat.mtimeMs <= modifiedSince + 1000)) {
+  const ifNoneMatch = requestHeaders["if-none-match"];
+  const hasIfNoneMatch = Array.isArray(ifNoneMatch) ? ifNoneMatch.length > 0 : Boolean(String(ifNoneMatch || "").trim());
+  const modifiedSince = Date.parse(requestHeaders["if-modified-since"] || "");
+  if ((isGet || isHead) && (
+    (hasIfNoneMatch && ifNoneMatchMatches(ifNoneMatch, etag))
+    || (!hasIfNoneMatch && Number.isFinite(modifiedSince) && Math.floor(stat.mtimeMs / 1000) <= Math.floor(modifiedSince / 1000))
+  )) {
     response.writeHead(304, headers);
     response.end();
     return;
@@ -177,7 +304,7 @@ async function sendFile(response, filePath, options = {}) {
     ? { ...headers, "Content-Length": end - start + 1, "Content-Range": `bytes ${start}-${end}/${stat.size}` }
     : headers;
   response.writeHead(status, responseHeadersValue);
-  if (options.request?.method === "HEAD") {
+  if (isHead) {
     response.end();
     return;
   }
@@ -205,12 +332,15 @@ function assetMaxBytes(relativePath) {
 
 module.exports = {
   SWAGGER_UI_FILES,
+  STRONG_ETAG_MAX_BYTES,
   vendorResourcePath,
   isPublicAssetPath,
   responseHeaders,
   contentSecurityPolicy,
   contentDisposition,
   parseByteRange,
+  parseIfNoneMatch,
+  ifNoneMatchMatches,
   rangeValidatorMatches,
   sendFile,
   assetMaxBytes

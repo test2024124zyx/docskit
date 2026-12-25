@@ -32,20 +32,178 @@
     return window.btoa(binary).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
   }
 
-  // 合同第一个服务器作为默认 Base URL，变量使用默认值，相对地址基于当前页面解析。
-  function serverBaseUrl(spec, window) {
-    const server = Array.isArray(spec?.servers) ? spec.servers[0] : null;
+  function resolveServerEntry(server, contextHref) {
     const variables = server?.variables && typeof server.variables === "object" ? server.variables : {};
     const raw = server && typeof server.url === "string" ? server.url : "/";
     const resolved = raw.replace(/\{([^{}]+)\}/g, (match, name) => {
       const variable = variables[name];
       return variable && typeof variable.default === "string" ? variable.default : match;
     });
-    try { return new URL(resolved, window.location.href).href.replace(/\/$/, ""); }
-    catch { return window.location.origin; }
+    try { return new URL(resolved, contextHref).href.replace(/\/$/, ""); }
+    catch {
+      try { return new URL(contextHref).origin; } catch { return ""; }
+    }
   }
 
-  // 用户 Base URL 只替换合同服务器的来源和路径前缀，保留接口自身的相对路径。
+  function effectiveServersForOperation(spec, method, opPath) {
+    const pathItem = opPath && spec?.paths && typeof spec.paths === "object" ? spec.paths[opPath] : null;
+    const op = method && pathItem && typeof pathItem === "object" ? pathItem[String(method).toLowerCase()] : null;
+    if (Array.isArray(op?.servers) && op.servers.length) return op.servers;
+    if (Array.isArray(pathItem?.servers) && pathItem.servers.length) return pathItem.servers;
+    if (Array.isArray(spec?.servers) && spec.servers.length) return spec.servers;
+    return [{ url: "/" }];
+  }
+
+  // 合同第一个服务器作为默认 Base URL，变量使用默认值，相对地址基于当前页面解析。
+  function serverBaseUrl(spec, window, operation) {
+    const servers = operation
+      ? effectiveServersForOperation(spec, operation.method, operation.path)
+      : (Array.isArray(spec?.servers) && spec.servers.length ? spec.servers : [{ url: "/" }]);
+    return resolveServerEntry(servers[0], window.location.href) || window.location.origin;
+  }
+
+  function escapeRegex(value) {
+    return String(value).replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+  }
+
+  function compilePathTemplate(pathTemplate) {
+    const parts = String(pathTemplate || "/").split(/(\{[^{}]+\})/);
+    let pattern = "";
+    let literalSegments = 0;
+    for (const part of parts) {
+      if (!part) continue;
+      if (part.startsWith("{") && part.endsWith("}")) {
+        pattern += "[^/]+";
+      } else {
+        pattern += escapeRegex(part);
+        literalSegments += part.split("/").filter(Boolean).length;
+      }
+    }
+    return { regex: new RegExp(`^${pattern}$`), literalSegments };
+  }
+
+  function expandServerVariants(server, contextHref) {
+    const raw = server && typeof server.url === "string" ? server.url : "/";
+    const variables = server?.variables && typeof server.variables === "object" ? server.variables : {};
+    const names = [...new Set(Array.from(raw.matchAll(/\{([^{}]+)\}/g), (match) => match[1]))];
+    const variants = [];
+    const defaultUrl = resolveServerEntry(server, contextHref);
+    if (defaultUrl) variants.push({ url: defaultUrl, exactDefault: true });
+    if (names.length) {
+      // 展开枚举值（上限 32 个组合）以精确识别带变量的服务器路径前缀。
+      let combinations = [{}];
+      for (const name of names) {
+        const variable = variables[name];
+        const candidates = [];
+        if (variable && typeof variable.default === "string") candidates.push(variable.default);
+        if (Array.isArray(variable?.enum)) {
+          for (const item of variable.enum) {
+            if (typeof item === "string" && !candidates.includes(item)) candidates.push(item);
+          }
+        }
+        if (!candidates.length) continue;
+        const next = [];
+        for (const combo of combinations) {
+          for (const candidate of candidates) {
+            if (next.length >= 32) break;
+            next.push({ ...combo, [name]: candidate });
+          }
+        }
+        combinations = next;
+      }
+      for (const combo of combinations) {
+        const filled = raw.replace(/\{([^{}]+)\}/g, (match, name) => (Object.hasOwn(combo, name) ? combo[name] : match));
+        try {
+          const href = new URL(filled, contextHref).href.replace(/\/$/, "");
+          if (!variants.some((item) => item.url === href)) variants.push({ url: href, exactDefault: false });
+        } catch { /* 忽略无法解析的枚举组合 */ }
+      }
+    }
+    return { variants, raw, variables, hasVariables: names.length > 0 };
+  }
+
+  // 根据当前请求的方法、地址及 OpenAPI 根/路径/操作三级 servers 推导实际命中的服务器前缀。
+  function detectRequestServerBase(spec, method, url, contextHref, fallbackBase, preferredOperation) {
+    const paths = spec?.paths && typeof spec.paths === "object" ? spec.paths : null;
+    if (!paths) return fallbackBase;
+    const normalizedMethod = String(method || "GET").toLowerCase();
+    const candidates = [];
+    for (const [opPath, pathItem] of Object.entries(paths)) {
+      if (!pathItem || typeof pathItem !== "object" || !pathItem[normalizedMethod]) continue;
+      const compiledPath = compilePathTemplate(opPath);
+      const servers = effectiveServersForOperation(spec, normalizedMethod, opPath);
+      const isPreferred = Boolean(
+        preferredOperation
+        && preferredOperation.path === opPath
+        && String(preferredOperation.method || "").toLowerCase() === normalizedMethod
+      );
+      for (const server of servers) {
+        const expanded = expandServerVariants(server, contextHref);
+        for (const variant of expanded.variants) {
+          let parsedServer;
+          try { parsedServer = new URL(variant.url); } catch { continue; }
+          if (parsedServer.origin !== url.origin) continue;
+          const serverPath = parsedServer.pathname.replace(/\/$/, "");
+          let remainder = null;
+          if (!serverPath) remainder = url.pathname;
+          else if (url.pathname === serverPath) remainder = "/";
+          else if (url.pathname.startsWith(`${serverPath}/`)) remainder = url.pathname.slice(serverPath.length);
+          if (remainder === null || !compiledPath.regex.test(remainder)) continue;
+          candidates.push({
+            base: variant.url,
+            score: (isPreferred ? 10000 : 0) + (variant.exactDefault ? 100 : 0) + compiledPath.literalSegments * 10 + serverPath.length
+          });
+        }
+        // 支持自定义非枚举变量值（例如用户手动在 Swagger 变量输入框填写任意值）。
+        if (expanded.hasVariables) {
+          const placeholderBase = resolveServerEntry(server, contextHref);
+          const tokenParts = expanded.raw.split(/(\{[^{}]+\})/);
+          if (/^https?:\/\//i.test(expanded.raw) || expanded.raw.startsWith("/")) {
+            let prefixPattern = "";
+            for (const part of tokenParts) {
+              if (!part) continue;
+              if (part.startsWith("{") && part.endsWith("}")) prefixPattern += "[^/?#]+";
+              else prefixPattern += escapeRegex(part);
+            }
+            const normalizedTemplate = prefixPattern.replace(/\/$/, "");
+            const fullPathPattern = expanded.raw.startsWith("/")
+              ? new RegExp(`^(${normalizedTemplate})(${compiledPath.regex.source.slice(1, -1)})$`)
+              : null;
+            if (fullPathPattern) {
+              const matched = url.pathname.match(fullPathPattern);
+              if (matched) {
+                candidates.push({
+                  base: `${url.origin}${matched[1].replace(/\/$/, "")}`,
+                  score: (isPreferred ? 10000 : 0) + compiledPath.literalSegments * 10 + matched[1].length
+                });
+              }
+            }
+          } else if (placeholderBase) {
+            try {
+              const contextPath = new URL(contextHref).pathname.replace(/[^/]*$/, "");
+              const resolvedParts = new URL(expanded.raw.replace(/\{([^{}]+)\}/g, "__DOCSKIT_VAR__"), contextHref);
+              if (resolvedParts.origin === url.origin) {
+                const serverRegex = escapeRegex(resolvedParts.pathname.replace(/\/$/, "")).replace(/__DOCSKIT_VAR__/g, "[^/?#]+");
+                const fullPathPattern = new RegExp(`^(${serverRegex})(${compiledPath.regex.source.slice(1, -1)})$`);
+                const matched = url.pathname.match(fullPathPattern);
+                if (matched) {
+                  candidates.push({
+                    base: `${url.origin}${matched[1].replace(/\/$/, "")}`,
+                    score: (isPreferred ? 10000 : 0) + compiledPath.literalSegments * 10 + matched[1].length
+                  });
+                }
+              }
+            } catch { /* 忽略无法构造的相对模板 */ }
+          }
+        }
+      }
+    }
+    if (!candidates.length) return fallbackBase;
+    candidates.sort((left, right) => right.score - left.score);
+    return candidates[0].base;
+  }
+
+  // 用户 Base URL 只替换有效合同服务器的来源和路径前缀，保留接口自身的相对路径。
   function rewriteBaseUrl(url, defaultBase, base) {
     let parsedBase;
     try { parsedBase = new URL(base); } catch { return url; }
@@ -55,15 +213,24 @@
     try { defaultPath = new URL(defaultBase).pathname.replace(/\/$/, ""); } catch { /* 使用完整路径 */ }
     const targetPath = url.pathname + url.search;
     let relative = targetPath;
-    if (defaultPath && (targetPath === defaultPath || targetPath.startsWith(`${defaultPath}/`))) {
-      relative = targetPath.slice(defaultPath.length) || "/";
+    if (defaultPath && (url.pathname === defaultPath || url.pathname.startsWith(`${defaultPath}/`))) {
+      const restPath = url.pathname.slice(defaultPath.length) || "/";
+      relative = restPath + url.search;
     }
     try { return new URL(`${basePath}${relative}`, parsedBase.origin); }
     catch { return url; }
   }
 
-  // 代理请求把目标方法、头和原始字节发给同源 /api/proxy；浏览器不再受目标 API 的 CORS 限制。
-  async function createProxyRequest(window, targetUrl, init, input, requestLike) {
+  function requestSnapshotKey(request) {
+    if (!request) return "";
+    const url = typeof request.get === "function" ? request.get("url") : request.url;
+    const method = typeof request.get === "function" ? request.get("method") : request.method;
+    if (!url) return "";
+    return `${String(method || "GET").toUpperCase()} ${String(url)}`;
+  }
+
+  // 代理请求把目标方法、头和原始字节发给同源 /api/proxy（支持子路径挂载）；浏览器不再受目标 API 的 CORS 限制。
+  async function createProxyRequest(window, targetUrl, init, input, requestLike, base = "") {
     const HeadersClass = window.Headers || globalThis.Headers;
     const FormDataClass = window.FormData || globalThis.FormData;
     const RequestClass = window.Request || globalThis.Request;
@@ -84,8 +251,9 @@
     }
     const entries = [];
     headers.forEach((value, name) => entries.push([name, value]));
+    const proxyPath = `${String(base || "").replace(/\/$/, "")}/api/proxy`;
     return {
-      input: new URL("/api/proxy", window.location.href).href,
+      input: new URL(proxyPath, window.location.href).href,
       init: {
         method: "POST",
         headers: {
@@ -107,6 +275,8 @@
     const defaultBaseUrl = serverBaseUrl(reference.spec, window);
     const sourceUrl = new URL(window.location.href);
     sourceUrl.hash = "";
+    // 保存每次真实执行前未叠加自定义头的原始请求头，停用或删除自定义头时可准确还原。
+    const baseRequestHeaders = new Map();
     const configuration = {
       // 保留原始示例语义，URL 仅提供相对服务器及引用的基址，合同直接从内存传入。
       spec: JSON.parse(JSON.stringify(reference.spec)),
@@ -139,8 +309,15 @@
       plugins: [
         () => ({ fn: { requestSnippetGenerator_javascript: snippets.javascript, requestSnippetGenerator_python: snippets.python } }),
         (system) => view.plugin(system, {
-          // 请求示例与真实请求共享同一份自定义请求头，名称冲突时以用户配置为准。
-          prepareRequest: (request) => headerTools.mergeRequestHeaders(request, options.headerState?.entries || []),
+          // 请求示例基于未叠加自定义头的原始请求重新计算，停用/删除后能立即恢复原始头集合。
+          prepareRequest: (request) => {
+            const entries = options.headerState?.entries || [];
+            const key = requestSnapshotKey(request);
+            if (key && baseRequestHeaders.has(key) && typeof headerTools.replaceRequestHeaders === "function") {
+              return headerTools.replaceRequestHeaders(request, baseRequestHeaders.get(key), entries);
+            }
+            return headerTools.mergeRequestHeaders(request, entries);
+          },
           subscribe: options.headerState?.subscribe
         })
       ],
@@ -149,16 +326,26 @@
         request.credentials = "omit";
         request.redirect = "error";
         request.userFetch = configuration.customFetch;
+        const key = requestSnapshotKey(request);
+        if (key && typeof headerTools.toPlainHeaders === "function") {
+          baseRequestHeaders.set(key, headerTools.toPlainHeaders(request.headers));
+        }
         if (options.headerState) request.headers = headerTools.mergeHeaders(request.headers, options.headerState.entries);
         return request;
       },
       async customFetch(input, init = {}) {
         if (options.isActive && !options.isActive()) throw new Error("调试页面已关闭，请重新打开后发送请求。");
         const requestLike = typeof input?.url === "string";
+        const targetMethod = String(init.method || (requestLike ? input.method : "GET") || "GET").toUpperCase();
         let url = new URL(requestLike ? input.url : String(input), window.location.href);
-        // 用户配置的 Base URL 在发送前改写目标，之后仍按白名单校验最终来源。
+        // 用户配置的 Base URL 在发送前按当前操作的有效服务器前缀改写目标，之后仍按白名单校验最终来源。
         const activeBase = options.baseUrlState?.value;
-        if (activeBase) url = rewriteBaseUrl(url, defaultBaseUrl, activeBase);
+        if (activeBase) {
+          const preferredOp = options.baseUrlState?.operation || null;
+          const fallbackDefault = options.baseUrlState?.operationDefaultBase || defaultBaseUrl;
+          const effectiveBase = detectRequestServerBase(configuration.spec, targetMethod, url, sourceUrl.href, fallbackDefault, preferredOp);
+          url = rewriteBaseUrl(url, effectiveBase, activeBase);
+        }
         if (!/^https?:$/.test(url.protocol)) throw new Error("在线调试仅支持 HTTP 和 HTTPS 地址。");
         if (url.username || url.password) throw new Error("请在认证面板填写凭据，地址中不能包含用户名或密码。");
         if (!allowedOrigins.has(url.origin)) throw new Error("此 API 来源未声明，请先在 OpenAPI 的 servers 或 OAuth2 tokenUrl/refreshUrl 中配置并重新发布文档。");
@@ -185,7 +372,6 @@
         // 同源请求继续直连；代理启用时跨域请求交给文档站转发，目标 API 无需配置 CORS。
         const useProxy = options.proxy?.enabled === true && url.origin !== window.location.origin;
         const startedAt = window.performance?.now?.() || Date.now();
-        const targetMethod = String(init.method || (requestLike ? input.method : "GET") || "GET").toUpperCase();
         const recordResult = (wrapped, headersValue) => {
           if (!options.recordResponse) return;
           try {
@@ -203,6 +389,7 @@
               headers: headersValue,
               requestHeaders: requestEntries,
               response: wrapped,
+              spec: configuration.spec,
               durationMs: (window.performance?.now?.() || Date.now()) - startedAt
             });
             // 结果记录失败不能影响当前调试响应。
@@ -214,7 +401,7 @@
           let fetchInput = requestLike ? input : url.href;
           let fetchInit = { ...init, signal: controller.signal, credentials: "omit", redirect: "error" };
           if (useProxy) {
-            const proxied = await createProxyRequest(window, url, init, input, requestLike);
+            const proxied = await createProxyRequest(window, url, init, input, requestLike, options.base);
             fetchInput = proxied.input;
             fetchInit = { ...fetchInit, ...proxied.init, signal: controller.signal };
           }
@@ -372,6 +559,7 @@
         container: swaggerHost,
         toolbarHost,
         documentPath: options.documentPath || "",
+        spec: context.configuration.spec,
         baseUrlState,
         headerState,
         defaultBaseUrl: context.configuration.defaultBaseUrl,
@@ -415,5 +603,5 @@
     context.container.ownerDocument.documentElement.classList.toggle("dark-mode", context.theme === "dark");
   }
 
-  return { createConfiguration, mount, unmount, updateTheme };
+  return { createConfiguration, serverBaseUrl, detectRequestServerBase, rewriteBaseUrl, mount, unmount, updateTheme };
 });

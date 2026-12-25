@@ -140,32 +140,53 @@ test("Base URL 输入框保存历史并拒绝白名单外地址", () => {
   }
 });
 
-test("每次请求写入历史，截断超长正文并过滤凭据请求头", async () => {
+test("每次请求写入历史，截断超长正文并过滤凭据请求头且不持久化敏感响应体", async () => {
   const { window } = createHarness();
   try {
-    const body = "x".repeat(operations.MAX_BODY_CHARS + 10);
-    const response = new Response(body, { status: 201, statusText: "Created", headers: { "Content-Type": "text/plain", "Set-Cookie": "session=1" } });
+    // 非敏感公开请求：按 UTF-8 字节上限截断正文并正常写入历史。
+    const body = "x".repeat(operations.MAX_BODY_BYTES + 10);
+    const publicResponse = new Response(body, { status: 200, statusText: "OK", headers: { "Content-Type": "text/plain" } });
+    await operations.recordResponse(window, {
+      documentPath: "api.md",
+      method: "get",
+      url: "https://api.test/public?x=1",
+      status: publicResponse.status,
+      statusText: publicResponse.statusText,
+      headers: publicResponse.headers,
+      requestHeaders: [["X-Request-Id", "request-0"]],
+      response: publicResponse,
+      durationMs: 5
+    });
+    const publicHistory = operations.readHistory(window);
+    assert.equal(publicHistory.length, 1);
+    assert.equal(publicHistory[0].path, "/public?x=1");
+    assert.equal(publicHistory[0].body.length, operations.MAX_BODY_BYTES);
+    assert.equal(publicHistory[0].truncated, true);
+
+    // 携带认证头或返回 Set-Cookie 的敏感请求：剥离凭据头且默认不持久化敏感响应体。
+    const authResponse = new Response('{"secretProfile":"confidential"}', { status: 201, statusText: "Created", headers: { "Content-Type": "application/json", "Set-Cookie": "session=1" } });
     await operations.recordResponse(window, {
       documentPath: "api.md",
       method: "post",
       url: "https://api.test/users?x=1",
-      status: response.status,
-      statusText: response.statusText,
-      headers: response.headers,
+      status: authResponse.status,
+      statusText: authResponse.statusText,
+      headers: authResponse.headers,
       requestHeaders: [
         ["Authorization", "Bearer secret"],
         ["X-Api-Token", "token-value"],
         ["X-Request-Id", "request-1"],
         ["Content-Type", "application/json"]
       ],
-      response,
+      response: authResponse,
       durationMs: 9
     });
     const history = operations.readHistory(window);
-    assert.equal(history.length, 1);
+    assert.equal(history.length, 2);
     assert.equal(history[0].path, "/users?x=1");
-    assert.equal(history[0].body.length, operations.MAX_BODY_CHARS);
-    assert.equal(history[0].truncated, true);
+    assert.equal(history[0].body, "");
+    assert.equal(history[0].bodyRedacted, true);
+    assert.equal(history[0].truncated, false);
     assert.deepEqual(history[0].headers.map(([name]) => name.toLowerCase()), ["content-type"]);
     assert.deepEqual(history[0].requestHeaders, [["X-Request-Id", "request-1"], ["Content-Type", "application/json"]]);
 
@@ -180,6 +201,7 @@ test("每次请求写入历史，截断超长正文并过滤凭据请求头", as
       durationMs: 3
     });
     assert.equal(operations.readHistory(window)[0].path, "/orders");
+    assert.equal(operations.readHistory(window)[0].body, '{"ok":true}');
   } finally {
     window.close();
   }

@@ -36,6 +36,28 @@ const PROJECT_TEMPLATE_PATH = path.join(ROOT_DIR, "index.html");
 const BUILD_MARKER_NAME = ".docskit-build.json";
 const BUILD_MARKER = { generator: "docskit", format: 1 };
 const CLIENT_FILES = ["script.js", "theme-init.js", "css/base.css", "css/layout.css", "css/markdown.css", "css/reader.css", "css/api.css", "css/overrides.css", "css/print.css", "search-core.js", "code-block-core.js", "client-search.js", "client-navigation.js", "document-view.js", "client-reading.js", "client-library.js", "client-llm-tools.js", "client-viewer.js", "client-annotation.js", "client-find.js", "client-api.js", "client-api-renderer.js", "client-api-snippets.js", "client-api-headers.js", "client-api-view.js", "client-api-operations.js"];
+const CLIENT_STYLES = new Set(CLIENT_FILES.filter((file) => file.endsWith(".css")));
+const CLIENT_SCRIPTS = new Set(CLIENT_FILES.filter((file) => file.endsWith(".js")));
+const RUNTIME_VENDOR_CACHES = new Set(["highlight.min.js", "api-renderer.js"]);
+const RESERVED_STATIC_FILES = Object.freeze([
+  "index.html",
+  "bootstrap.json",
+  "search-index.json",
+  "robots.txt",
+  "sitemap.xml",
+  "_headers",
+  "llms.txt",
+  "llms-full.txt",
+  BUILD_MARKER_NAME,
+  ...CLIENT_FILES,
+  ...PUBLIC_ROOT_FILES,
+  "vendor/mermaid.min.js",
+  "vendor/highlight.min.js",
+  "vendor/api-renderer.js",
+  ...assets.SWAGGER_UI_FILES.map((file) => `vendor/${file}`),
+  "vendor/katex/katex.min.css"
+]);
+const RESERVED_STATIC_DIRECTORIES = Object.freeze(["vendor/katex"]);
 const REVALIDATED_RESOURCES = [...CLIENT_FILES, ...assets.SWAGGER_UI_FILES.filter((file) => /\.(js|css)$/.test(file)).map((file) => `vendor/${file}`), "vendor/api-renderer.js", "vendor/mermaid.min.js", "vendor/highlight.min.js", "vendor/katex/katex.min.css"];
 const STATIC_HEADERS = [
   "/*",
@@ -100,13 +122,26 @@ function buildHelp() {
   ].join("\n");
 }
 
+function normalizeUrlPathname(value) {
+  const raw = String(value || "/").replace(/\\/g, "/");
+  const withSlash = raw.startsWith("/") ? raw : `/${raw}`;
+  try {
+    // 遵循 WHATWG URL 路径序列化，编码空格和 Unicode 且不双重编码已有 %XX，并统一大写十六进制。
+    return new URL(withSlash, "http://localhost").pathname.replace(/%[0-9a-fA-F]{2}/g, (hex) => hex.toUpperCase());
+  } catch {
+    return withSlash;
+  }
+}
+
 function normalizeBase(value) {
   const raw = optionValue(value, "/");
   if (/[?#]/.test(raw)) throw new Error("--base 不能包含查询参数或锚点");
   if (raw === "." || raw === "./") throw new Error("--base 必须是以 / 开头的 URL 路径");
   if (raw !== "/" && !raw.startsWith("/")) throw new Error("--base 必须是以 / 开头的 URL 路径");
-  const normalized = `/${raw.replace(/^\/+|\/+$/g, "")}/`;
-  return normalized === "//" ? "/" : normalized;
+  const cleaned = `/${raw.replace(/^\/+|\/+$/g, "")}/`;
+  if (cleaned === "//") return "/";
+  const serialized = normalizeUrlPathname(cleaned);
+  return serialized.endsWith("/") ? serialized : `${serialized}/`;
 }
 
 function normalizeSiteUrl(value) {
@@ -129,8 +164,9 @@ function encodeUrlPath(value) {
 }
 
 function publicPath(base, relativePath) {
+  const serializedBase = normalizeBase(base);
   const encoded = encodeUrlPath(relativePath);
-  return `${base}${encoded}`;
+  return `${serializedBase}${encoded}`;
 }
 
 function documentOutputPath(relativePath) {
@@ -140,21 +176,47 @@ function documentOutputPath(relativePath) {
   return candidate.toLowerCase() === "index.html" ? `${normalized}.html` : candidate;
 }
 
-function assertUniqueDocumentOutputs(documents) {
+function outputPathKey(value) {
+  return normalizeRelative(value).normalize("NFC").toLowerCase();
+}
+
+function assertUniqueDocumentOutputs(documents, extraOutputs = []) {
   const outputs = new Map();
+  const reservedDirs = RESERVED_STATIC_DIRECTORIES.map((dir) => ({
+    raw: dir,
+    key: outputPathKey(dir)
+  }));
+  function register(outputPath, sourceLabel) {
+    const normalized = normalizeRelative(outputPath);
+    // 静态产物也可能部署到大小写不敏感的文件系统。
+    const key = outputPathKey(normalized);
+    if (outputs.has(key)) {
+      throw new Error(`静态页面输出路径冲突：${outputs.get(key)} 与 ${sourceLabel} -> ${normalized}`);
+    }
+    outputs.set(key, sourceLabel);
+  }
+  for (const reservedFile of RESERVED_STATIC_FILES) {
+    register(reservedFile, `运行时保留资源 ${reservedFile}`);
+  }
+  for (const extra of extraOutputs) {
+    if (extra && extra.outputPath) register(extra.outputPath, extra.source || extra.outputPath);
+  }
   for (const document of documents) {
     const outputPath = documentOutputPath(document.path);
-    // 静态产物也可能部署到大小写不敏感的文件系统。
-    const key = outputPath.normalize("NFC").toLowerCase();
-    if (outputs.has(key)) {
-      throw new Error(`静态页面输出路径冲突：${outputs.get(key)} 与 ${document.path} -> ${outputPath}`);
+    const key = outputPathKey(outputPath);
+    for (const dir of reservedDirs) {
+      if (key === dir.key || key.startsWith(`${dir.key}/`)) {
+        throw new Error(`静态页面输出路径冲突：运行时保留目录 ${dir.raw} 与 ${document.path} -> ${outputPath}`);
+      }
     }
-    outputs.set(key, document.path);
+    register(outputPath, document.path);
+    register(`markdown/${document.path}`, `Markdown 导出 ${document.path}`);
+    register(`data/documents/${document.path}.json`, `文档数据 ${document.path}`);
   }
   for (const [outputPath, sourcePath] of outputs) {
     let parent = path.posix.dirname(outputPath);
     while (parent !== ".") {
-      if (outputs.has(parent)) throw new Error(`静态页面输出路径冲突：${outputs.get(parent)} 与 ${sourcePath}`);
+      if (outputs.has(parent)) throw new Error(`静态页面输出路径冲突：${outputs.get(parent)} 与 ${sourcePath} -> ${outputPath}`);
       parent = path.posix.dirname(parent);
     }
   }
@@ -175,10 +237,33 @@ function resolveBuildContext(options = {}) {
 
 async function loadBuildContext(options = {}) {
   const context = resolveBuildContext(options);
-  const source = options.config && typeof options.config === "object" ? options.config : await readConfigFile(context.configPath);
+  let source;
+  let configSource = "";
+  if (options.config && typeof options.config === "object") {
+    source = options.config;
+    configSource = JSON.stringify(source);
+  } else {
+    try {
+      configSource = await fsp.readFile(context.configPath, "utf8");
+      source = JSON.parse(configSource);
+      if (!source || typeof source !== "object" || Array.isArray(source)) {
+        source = await readConfigFile(context.configPath);
+      }
+    } catch (error) {
+      if (error.code === "ENOENT") {
+        source = {};
+        configSource = "{}";
+      } else {
+        source = await readConfigFile(context.configPath);
+        configSource = JSON.stringify(source);
+      }
+    }
+  }
   const docsSetting = context.explicitDocs || optionValue(process.env.DOCS_DIR, source.docsDir || DEFAULT_DOCS_DIR);
   return {
     config: mergeConfig(source),
+    rawConfig: source,
+    configSource,
     configPath: context.configPath,
     docsDir: resolveFromRoot(docsSetting)
   };
@@ -190,10 +275,19 @@ function sitePageUrl(siteUrl, pagePath) {
 
 function rewriteTemplate(template, base) {
   return template
-    // 模块化样式按固定顺序部署到站点基路径下，顺序与运行时层叠一致。
-    .replace(/href="(css\/[a-z]+\.css)"/gi, (_, name) => `href="${publicPath(base, name)}"`)
-    .replace(/href="\/vendor\/katex\/katex\.min\.css"/i, `href="${publicPath(base, "vendor/katex/katex.min.css")}"`)
-    .replace(/src="((?:script|theme-init|search-core|client-search|client-navigation|document-view|client-api(?:-renderer|-snippets|-view)?)\.js)"/gi, (_, name) => `src="${publicPath(base, name)}"`)
+    // 统一从 CLIENT_FILES 派生重写清单，确保根页面和深层页面加载全部样式与启动脚本。
+    .replace(/\bhref="([^"]+)"/gi, (match, target) => {
+      const normalized = target.replace(/^\/+/, "");
+      if (CLIENT_STYLES.has(normalized) || normalized === "vendor/katex/katex.min.css") {
+        return `href="${publicPath(base, normalized)}"`;
+      }
+      return match;
+    })
+    .replace(/\bsrc="([^"]+)"/gi, (match, target) => {
+      const normalized = target.replace(/^\/+/, "");
+      if (CLIENT_SCRIPTS.has(normalized)) return `src="${publicPath(base, normalized)}"`;
+      return match;
+    })
     .replace(/(<a\s+class="brand"\s+href=")[^"]*"/i, `$1${publicPath(base, "")}"`);
 }
 
@@ -234,6 +328,7 @@ async function copyPublicRootFiles(outputDir) {
 
 async function copyPublicAssets(docsDir, outputDir) {
   let copied = 0;
+  const copiedStats = new Map();
   async function walk(directory, prefix) {
     let entries;
     try {
@@ -258,11 +353,12 @@ async function copyPublicAssets(docsDir, outputDir) {
       const targetPath = path.join(outputDir, "assets", ...relativePath.split("/"));
       await fsp.mkdir(path.dirname(targetPath), { recursive: true });
       await fsp.copyFile(sourcePath, targetPath);
+      copiedStats.set(relativePath, { size: stat.size, mtimeMs: stat.mtimeMs, ctimeMs: stat.ctimeMs });
       copied += 1;
     }
   }
   await walk(docsDir, "");
-  return copied;
+  return { count: copied, copiedStats };
 }
 
 function documentSummary(document, config, base) {
@@ -316,7 +412,7 @@ async function assertOutputIsNotSymlink(outputDir) {
   }
 }
 
-async function assertManagedOutput(outputDir) {
+async function assertManagedOutput(outputDir, { defaultDistDir = path.join(ROOT_DIR, "dist") } = {}) {
   let entries;
   try {
     entries = await fsp.readdir(outputDir);
@@ -331,10 +427,10 @@ async function assertManagedOutput(outputDir) {
   } catch (error) {
     if (error.code !== "ENOENT" && !(error instanceof SyntaxError)) throw error;
   }
-  // 兼容首次启动留下的唯一高亮缓存，不接受混有其他文件的目录。
-  if (path.resolve(outputDir) === path.join(ROOT_DIR, "dist") && entries.length === 1 && entries[0] === "vendor") {
-    const vendorFiles = await fsp.readdir(path.join(outputDir, "vendor"));
-    if (vendorFiles.length === 1 && vendorFiles[0] === "highlight.min.js") return true;
+  // 兼容开发服务首次启动在默认 dist/vendor 下生成的受控运行时缓存，不接受包含未知文件或子目录的目录。
+  if (path.resolve(outputDir) === path.resolve(defaultDistDir) && entries.length === 1 && entries[0] === "vendor") {
+    const vendorEntries = await fsp.readdir(path.join(outputDir, "vendor"), { withFileTypes: true });
+    if (vendorEntries.length > 0 && vendorEntries.every((entry) => entry.isFile() && RUNTIME_VENDOR_CACHES.has(entry.name))) return true;
   }
   throw new Error(`输出目录不是 DocsKit 已登记的构建产物，拒绝覆盖：${outputDir}。请改用新的空目录。`);
 }
@@ -347,10 +443,10 @@ async function removeTemporaryBuild(directory, parent) {
   await fsp.rm(resolved, { recursive: true, force: true });
 }
 
-async function replaceOutput(stagedDir, outputDir) {
+async function replaceOutput(stagedDir, outputDir, options = {}) {
   const parent = path.dirname(outputDir);
   await assertOutputIsNotSymlink(outputDir);
-  const hasPrevious = await assertManagedOutput(outputDir);
+  const hasPrevious = await assertManagedOutput(outputDir, options);
   let backupRoot;
   if (hasPrevious) {
     backupRoot = await fsp.mkdtemp(path.join(parent, ".docskit-backup-"));
@@ -389,23 +485,44 @@ function llmsDocument(config, documents, markdownUrls, documentUrls, siteUrl, fu
 }
 
 async function buildStaticSite(options = {}) {
-  const { config, configPath, docsDir } = await loadBuildContext(options);
+  const { config, rawConfig, configSource, configPath, docsDir } = await loadBuildContext(options);
   const outputDir = path.resolve(resolveFromRoot(optionValue(options.outDir, optionValue(process.env.DOCS_OUT, path.join(ROOT_DIR, "dist")))));
   const configuredUrl = config.site.url ? new URL(config.site.url) : null;
   const base = normalizeBase(optionValue(options.base, optionValue(process.env.DOCS_BASE, configuredUrl?.pathname || "/")));
   const siteUrl = normalizeSiteUrl(optionValue(options.siteUrl, optionValue(process.env.SITE_URL, configuredUrl?.origin || "")));
+  // 静态构建的 --site-url / SITE_URL 与 --base 覆盖后形成唯一有效的公开站点地址，贯穿预渲染与前端水合。
+  const effectiveSiteUrl = siteUrl ? sitePageUrl(siteUrl, base) : "";
+  const buildConfig = {
+    ...config,
+    site: {
+      ...config.site,
+      url: effectiveSiteUrl
+    }
+  };
   assertSafeOutput(outputDir, docsDir);
   await assertOutputIsNotSymlink(outputDir);
 
   const template = await fsp.readFile(PROJECT_TEMPLATE_PATH, "utf8");
-  const scanned = await scanDocuments(docsDir, { maxBytes: config.limits.indexBytes });
+  const scanned = await scanDocuments(docsDir, { maxBytes: config.limits.indexBytes, includeSnapshot: true });
   const { documents, directoryMetadata } = scanned;
   const headers = staticHeaders(documents, base);
   assertUniqueDocumentOutputs(documents);
-  assertContentValid(await checkContent({ docsDir, configPath, config, documents, directoryMetadata }));
-  await assertManagedOutput(outputDir);
-  const tree = createTree(documents, config, directoryMetadata);
-  const preferred = preferredDocument(documents, config);
+  const checkResult = await checkContent({
+    docsDir,
+    configPath,
+    config: rawConfig,
+    configSource,
+    useProvidedConfig: true,
+    documents,
+    directoryMetadata,
+    snapshot: scanned.snapshot,
+    contentBytes: scanned.contentBytes
+  });
+  assertContentValid(checkResult);
+  const managedOptions = options.defaultDistDir ? { defaultDistDir: options.defaultDistDir } : {};
+  await assertManagedOutput(outputDir, managedOptions);
+  const tree = createTree(documents, buildConfig, directoryMetadata);
+  const preferred = preferredDocument(documents, buildConfig, { tree, directoryMetadata });
   const documentUrls = Object.fromEntries(documents.map((document) => [document.path, publicPath(base, documentOutputPath(document.path))]));
   const markdownUrls = Object.fromEntries(documents.map((document) => [document.path, publicPath(base, `markdown/${document.path}`)]));
   const homePath = preferred ? preferred.path : "";
@@ -420,13 +537,13 @@ async function buildStaticSite(options = {}) {
   };
   const assetUrl = (assetPath) => publicPath(base, `assets/${assetPath}`);
   const publicDocuments = new Map(documents.map((document) => [document.path, {
-    ...publicDocument(document, config, { links }), markdownUrl: markdownUrls[document.path]
+    ...publicDocument(document, buildConfig, { links }), markdownUrl: markdownUrls[document.path]
   }]));
-  const summaries = documents.map((document) => documentSummary(document, config, base));
+  const summaries = documents.map((document) => documentSummary(document, buildConfig, base));
   const staticBuild = { base, documentUrls, routeDocuments, markdownUrls, llmsUrl: publicPath(base, "llms.txt"), llmsFullUrl: publicPath(base, "llms-full.txt") };
   const staticPageBuild = { base, bootstrapUrl: "bootstrap.json" };
   // 静态产物没有服务端转发能力，调试代理必须关闭，避免浏览器请求不存在的端点。
-  const staticBootstrap = { staticBuild, config: publicConfig(config, { runtime: false }), tree, documents: summaries, defaultPath: homePath };
+  const staticBootstrap = { staticBuild, config: publicConfig(buildConfig, { runtime: false }), tree, documents: summaries, defaultPath: homePath };
   const makeStaticData = (currentDocument) => ({
     staticBuild: staticPageBuild,
     defaultPath: homePath,
@@ -442,28 +559,43 @@ async function buildStaticSite(options = {}) {
   try {
     await copyProjectRuntime(stagedDir);
     const copiedRootFiles = await copyPublicRootFiles(stagedDir);
-    const copiedAssets = await copyPublicAssets(docsDir, stagedDir);
+    const copiedAssetsResult = await copyPublicAssets(docsDir, stagedDir);
+    const copiedAssets = copiedAssetsResult.count;
+    // 校验已复制静态资源与内容预检阶段看到的版本一致，避免构建中途资源变更导致产物不一致。
+    if (checkResult.checkedAssets?.size) {
+      for (const [assetPath, expectedStat] of checkResult.checkedAssets) {
+        const copiedStat = copiedAssetsResult.copiedStats.get(assetPath);
+        if (!copiedStat || copiedStat.size !== expectedStat.size || copiedStat.mtimeMs !== expectedStat.mtimeMs) {
+          throw new Error(`静态构建期间资源发生变更或缺失，已中止发布并保留旧产物：${assetPath}`);
+        }
+      }
+    }
+    const extraOutputs = Array.from(copiedAssetsResult.copiedStats.keys(), (assetPath) => ({
+      outputPath: `assets/${assetPath}`,
+      source: `公开资源 ${assetPath}`
+    }));
+    assertUniqueDocumentOutputs(documents, extraOutputs);
     await writeText(path.join(stagedDir, "bootstrap.json"), JSON.stringify(staticBootstrap));
     for (const document of documents) {
       const documentData = publicDocuments.get(document.path);
       await writeText(path.join(stagedDir, "markdown", ...document.path.split("/")), exportMarkdown(document));
       await writeText(path.join(stagedDir, "data", "documents", `${document.path}.json`), JSON.stringify(documentData));
       const pagePath = documentOutputPath(document.path);
-      await writeText(path.join(stagedDir, ...pagePath.split("/")), renderPage(pageTemplate, config, documentData, sitePageUrl(siteUrl, documentUrls[document.path]), renderOptions(documentData)));
+      await writeText(path.join(stagedDir, ...pagePath.split("/")), renderPage(pageTemplate, buildConfig, documentData, sitePageUrl(siteUrl, documentUrls[document.path]), renderOptions(documentData)));
     }
     const homepageData = preferred ? publicDocuments.get(preferred.path) : null;
-    await writeText(path.join(stagedDir, "index.html"), renderPage(pageTemplate, config, homepageData, sitePageUrl(siteUrl, publicPath(base, "")), renderOptions(homepageData)));
-    await writeText(path.join(stagedDir, "search-index.json"), JSON.stringify({ documents: documents.map((document) => searchIndexDocument(document, config, base)) }));
-    await writeText(path.join(stagedDir, "robots.txt"), renderRobots(config, siteUrl, { sitemapUrl: siteUrl ? sitePageUrl(siteUrl, publicPath(base, "sitemap.xml")) : "" }));
+    await writeText(path.join(stagedDir, "index.html"), renderPage(pageTemplate, buildConfig, homepageData, sitePageUrl(siteUrl, publicPath(base, "")), renderOptions(homepageData)));
+    await writeText(path.join(stagedDir, "search-index.json"), JSON.stringify({ documents: documents.map((document) => searchIndexDocument(document, buildConfig, base)) }));
+    await writeText(path.join(stagedDir, "robots.txt"), renderRobots(buildConfig, siteUrl, { sitemapUrl: siteUrl ? sitePageUrl(siteUrl, publicPath(base, "sitemap.xml")) : "" }));
     await writeText(path.join(stagedDir, "sitemap.xml"), renderSitemap(documents, siteUrl, {
       homeUrl: sitePageUrl(siteUrl, publicPath(base, "")),
       documentUrl: (document) => sitePageUrl(siteUrl, documentUrls[document.path])
     }));
     await writeText(path.join(stagedDir, "_headers"), headers);
-    await writeText(path.join(stagedDir, "llms.txt"), llmsDocument(config, documents, markdownUrls, documentUrls, siteUrl));
-    await writeText(path.join(stagedDir, "llms-full.txt"), llmsDocument(config, documents, markdownUrls, documentUrls, siteUrl, true));
+    await writeText(path.join(stagedDir, "llms.txt"), llmsDocument(buildConfig, documents, markdownUrls, documentUrls, siteUrl));
+    await writeText(path.join(stagedDir, "llms-full.txt"), llmsDocument(buildConfig, documents, markdownUrls, documentUrls, siteUrl, true));
     await writeText(path.join(stagedDir, BUILD_MARKER_NAME), JSON.stringify(BUILD_MARKER));
-    await replaceOutput(stagedDir, outputDir);
+    await replaceOutput(stagedDir, outputDir, managedOptions);
     return { outputDir, docsDir, configPath, documents: documents.length, assets: copiedAssets + copiedRootFiles, base, siteUrl };
   } catch (error) {
     await removeTemporaryBuild(stagedDir, path.dirname(outputDir));
@@ -472,6 +604,8 @@ async function buildStaticSite(options = {}) {
 }
 
 module.exports = {
+  CLIENT_FILES,
+  RESERVED_STATIC_FILES,
   STATIC_HEADERS,
   parseBuildArgs,
   buildHelp,
@@ -480,5 +614,6 @@ module.exports = {
   documentOutputPath,
   assertUniqueDocumentOutputs,
   publicPath,
+  rewriteTemplate,
   buildStaticSite
 };

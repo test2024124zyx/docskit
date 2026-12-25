@@ -2,7 +2,7 @@
   if (typeof module === "object" && module.exports) module.exports = factory;
   else root.DocsKitSearchUI = factory;
 })(typeof window === "undefined" ? globalThis : window, function createSearch(context) {
-  const { state, window, document, docUrl, iconSvg, escapeHtml, requestJson, staticBuildData, staticUrl, createAbortController, loadDocument, beforeOpen } = context;
+  const { state, window, document, docUrl, iconSvg, escapeHtml, requestJson, staticBuildData, staticUrl, runtimeUrl, createAbortController, loadDocument, beforeOpen } = context;
   const modal = document.querySelector(".search-modal");
   const input = document.querySelector("#search-input");
   const results = document.querySelector("#search-results");
@@ -271,10 +271,27 @@
   }
 
   function appendHighlightedText(element, text) {
-    // 只通过文本节点及 mark 创建高亮，查询内容不能进入 HTML 模板。
+    // 只通过文本节点及 mark 创建高亮，查询内容不能进入 HTML 模板；与搜索共用 NFKC 归一化定位。
     const terms = searchCore?.tokenizeQuery
       ? searchCore.tokenizeQuery(currentQuery)
       : currentQuery.toLocaleLowerCase().split(/\s+/).filter(Boolean);
+    if (!terms.length) {
+      element.appendChild(document.createTextNode(text));
+      return;
+    }
+    if (typeof searchCore?.findNormalizedMatches === "function") {
+      const spans = searchCore.findNormalizedMatches(text, terms);
+      let offset = 0;
+      for (const span of spans) {
+        if (span.start > offset) element.appendChild(document.createTextNode(text.slice(offset, span.start)));
+        const mark = document.createElement("mark");
+        mark.textContent = text.slice(span.start, span.end);
+        element.appendChild(mark);
+        offset = span.end;
+      }
+      if (offset < text.length) element.appendChild(document.createTextNode(text.slice(offset)));
+      return;
+    }
     const lower = text.toLocaleLowerCase();
     let offset = 0;
     while (offset < text.length) {
@@ -317,7 +334,10 @@
       });
     }
     const dirParam = currentDir ? `&dir=${encodeURIComponent(currentDir)}` : "";
-    const payload = await requestJson(`/api/search?q=${encodeURIComponent(query)}&offset=${offset}&limit=${SEARCH_LIMIT + 1}${dirParam}`, controller ? { signal: controller.signal } : {});
+    const searchEndpoint = typeof runtimeUrl === "function"
+      ? runtimeUrl(`api/search?q=${encodeURIComponent(query)}&offset=${offset}&limit=${SEARCH_LIMIT + 1}${dirParam}`)
+      : `/api/search?q=${encodeURIComponent(query)}&offset=${offset}&limit=${SEARCH_LIMIT + 1}${dirParam}`;
+    const payload = await requestJson(searchEndpoint, controller ? { signal: controller.signal } : {});
     return payload.results || [];
   }
 

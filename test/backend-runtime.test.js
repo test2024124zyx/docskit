@@ -141,6 +141,9 @@ test("If-Range 只在强校验值或有效修改日期匹配时返回分片", as
   await withFixture(async (root) => {
     const file = path.join(root, "example.txt");
     await fs.writeFile(file, "0123456789");
+    // 按 RFC 9110 §8.8.2.2，只有早于响应时间至少 1 秒的 Last-Modified 才能作为强验证器。
+    const strongTime = new Date("2024-01-02T00:00:00.000Z");
+    await fs.utimes(file, strongTime, strongTime);
     const initial = memoryResponse();
     await sendFile(initial, file);
     const etag = initial.headers.ETag;
@@ -148,13 +151,22 @@ test("If-Range 只在强校验值或有效修改日期匹配时返回分片", as
     for (const [ifRange, expectedStatus, expectedBody] of [
       [etag, 206, "2345"], [modified, 206, "2345"], ['"old"', 200, "0123456789"],
       [`W/${etag}`, 200, "0123456789"], ["invalid", 200, "0123456789"],
-      ["Wed, 01 Jan 2020 00:00:00 GMT", 200, "0123456789"]
+      ["Mon, 01 Jan 2024 00:00:00 GMT", 200, "0123456789"],
+      ["Wed, 03 Jan 2024 00:00:00 GMT", 200, "0123456789"]
     ]) {
       const response = memoryResponse();
       await sendFile(response, file, { request: { method: "GET", headers: { range: "bytes=2-5", "if-range": ifRange } } });
       assert.equal(response.statusCode, expectedStatus, ifRange);
       assert.equal(response.body(), expectedBody, ifRange);
     }
+    // 同一秒内刚修改的文件不能将日期视为强验证器，保守返回 200 完整表示。
+    const sameSecond = memoryResponse();
+    await sendFile(sameSecond, file, {
+      now: () => strongTime.getTime() + 200,
+      request: { method: "GET", headers: { range: "bytes=2-5", "if-range": modified } }
+    });
+    assert.equal(sameSecond.statusCode, 200);
+    assert.equal(sameSecond.body(), "0123456789");
   });
 });
 

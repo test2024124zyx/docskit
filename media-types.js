@@ -29,32 +29,40 @@ function pathWithoutQuery(value) {
   return String(value ?? "").split(/[?#]/, 1)[0].replace(/\\/g, "/");
 }
 
-function extensionOf(value) {
-  return path.posix.extname(pathWithoutQuery(value)).toLowerCase();
+function normalizedPath(value, isUrl = false) {
+  if (isUrl || /^[a-z][a-z\d+.-]*:/i.test(String(value ?? ""))) return pathWithoutQuery(value);
+  return String(value ?? "").replace(/\\/g, "/");
 }
 
-function classifyAsset(value) {
-  const extension = extensionOf(value);
+function extensionOf(value, options = {}) {
+  return path.posix.extname(normalizedPath(value, options.isUrl === true)).toLowerCase();
+}
+
+function classifyAsset(value, options = {}) {
+  const extension = extensionOf(value, options);
   if (VIDEO_EXTENSIONS.has(extension)) return "video";
   if (AUDIO_EXTENSIONS.has(extension)) return "audio";
   if (DOWNLOAD_EXTENSIONS.has(extension)) return "download";
   return "asset";
 }
 
-function isDownloadableAsset(value) {
-  return classifyAsset(value) === "download";
+function isDownloadableAsset(value, options = {}) {
+  return classifyAsset(value, options) === "download";
 }
 
-function mediaMimeType(value) {
-  return MEDIA_MIME_TYPES[extensionOf(value)] || "";
+function mediaMimeType(value, options = {}) {
+  return MEDIA_MIME_TYPES[extensionOf(value, options)] || "";
 }
 
-function fileNameFromPath(value) {
-  let name = path.posix.basename(pathWithoutQuery(value)) || "download";
-  try {
-    name = decodeURIComponent(name);
-  } catch (error) {
-    // 文件名编码损坏时保留原始安全片段，不能因为响应头生成失败而泄露路径。
+function fileNameFromPath(value, options = {}) {
+  const isUrl = options.isUrl === true;
+  let name = path.posix.basename(normalizedPath(value, isUrl)) || "download";
+  if (isUrl) {
+    try {
+      name = decodeURIComponent(name);
+    } catch (error) {
+      // 文件名编码损坏时保留原始安全片段，不能因为响应头生成失败而泄露路径。
+    }
   }
   return name.replace(/[\r\n"]/g, "_").slice(0, 255) || "download";
 }

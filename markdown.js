@@ -3,7 +3,18 @@
 const path = require("node:path");
 const katex = require("katex");
 const { classifyAsset, isDownloadableAsset } = require("./media-types");
-const { escapeHtml, normalizeSource, parseValue, splitFrontMatter, stripMarkdown, humanizeName, firstHeading, firstParagraph } = require("./markdown-text");
+const {
+  escapeHtml,
+  normalizeSource,
+  parseValue,
+  splitFrontMatter,
+  stripMarkdown,
+  humanizeName,
+  stripAtxClosingHashes,
+  splitHeadingAttributes,
+  firstHeading,
+  firstParagraph
+} = require("./markdown-text");
 const { renderCodeBlock, renderCodeGroup, wrapHighlightedCode, normalizeCodeOptions } = require("./markdown-code");
 const compat = require("./markdown-compat");
 
@@ -254,7 +265,7 @@ function parseLinkDestination(source, openIndex) {
   return { target, title, nextIndex: closeIndex + 1 };
 }
 
-function createContext(currentPath, references = new Map(), footnotes = new Map(), links = {}) {
+function createContext(currentPath, references = new Map(), footnotes = new Map(), links = {}, reservedIds = new Set()) {
   return {
     currentPath: normalizeRelative(currentPath),
     references,
@@ -263,12 +274,23 @@ function createContext(currentPath, references = new Map(), footnotes = new Map(
     usedFootnotes: [],
     footnoteNumbers: new Map(),
     footnoteCounts: new Map(),
-    inlineRecursion: 0
+    footnoteIds: new Map(),
+    usedFootnoteIds: new Set(reservedIds),
+    inlineRecursion: 0,
+    inLink: false
   };
 }
 
 function safeExternalTarget(target) {
   return SAFE_LINK_SCHEMES.test(target) ? target : "";
+}
+
+function appendDynamicAssetQuery(baseHref, query) {
+  if (!query || query === "?") return baseHref;
+  const params = new URLSearchParams(query.slice(1));
+  params.delete("path");
+  const extra = params.toString();
+  return extra ? `${baseHref}&${extra}` : baseHref;
 }
 
 function markdownTarget(rawTarget, currentPath, kind, links = {}) {
@@ -279,8 +301,12 @@ function markdownTarget(rawTarget, currentPath, kind, links = {}) {
   if (/^[a-z][a-z\d+.-]*:/i.test(target) || target.startsWith("//")) return { href: "#", external: false };
   if (target.startsWith("#")) return { href: target, external: false };
   const hashIndex = target.indexOf("#");
-  const pathPart = hashIndex >= 0 ? target.slice(0, hashIndex) : target;
+  const beforeHash = hashIndex >= 0 ? target.slice(0, hashIndex) : target;
   const hash = hashIndex >= 0 ? target.slice(hashIndex) : "";
+  const queryIndex = beforeHash.indexOf("?");
+  const pathPart = queryIndex >= 0 ? beforeHash.slice(0, queryIndex) : beforeHash;
+  const query = queryIndex >= 0 ? beforeHash.slice(queryIndex) : "";
+  if (!pathPart) return { href: "#", external: false };
   // URL 路径只解码一次。禁止编码后的分隔符改变路径层级，之后再检查目录边界。
   let decodedPath;
   try {
@@ -308,13 +334,18 @@ function markdownTarget(rawTarget, currentPath, kind, links = {}) {
   }
   const assetKind = classifyAsset(resolved);
   const endpoint = assetKind === "download" ? "/api/download" : "/api/asset";
-  const href = typeof links.asset === "function"
+  const rawAssetHref = typeof links.asset === "function"
     ? links.asset(resolved, assetKind)
     : `${endpoint}?path=${encodeURIComponent(resolved)}`;
+  const href = rawAssetHref.includes("?")
+    ? `${appendDynamicAssetQuery(rawAssetHref, query)}${hash}`
+    : `${rawAssetHref}${query}${hash}`;
   return {
     href,
     assetKind,
     assetPath: resolved,
+    query,
+    hash,
     download: isDownloadableAsset(resolved),
     external: false
   };
@@ -322,7 +353,7 @@ function markdownTarget(rawTarget, currentPath, kind, links = {}) {
 
 function imageTarget(rawTarget, currentPath, links = {}) {
   const target = String(rawTarget || "").trim();
-  const remoteMediaKind = classifyAsset(target);
+  const remoteMediaKind = /^https?:/i.test(target) ? classifyAsset(target, { isUrl: true }) : "asset";
   if (/^https?:/i.test(target) && ["video", "audio"].includes(remoteMediaKind)) {
     return { href: target, external: true, assetKind: remoteMediaKind };
   }
@@ -370,6 +401,20 @@ function renderAngleAutolink(source, index) {
   return null;
 }
 
+function allocateFootnoteId(key, number, context) {
+  if (context.footnoteIds.has(key)) return context.footnoteIds.get(key);
+  const base = `fn-${slugify(key, number)}`;
+  let id = base;
+  let suffix = 2;
+  while (context.usedFootnoteIds.has(id)) {
+    id = `${base}-${suffix}`;
+    suffix += 1;
+  }
+  context.usedFootnoteIds.add(id);
+  context.footnoteIds.set(key, id);
+  return id;
+}
+
 function renderFootnoteReference(label, context) {
   const key = normalizeReferenceLabel(label);
   if (!context.footnotes.has(key)) return null;
@@ -381,7 +426,7 @@ function renderFootnoteReference(label, context) {
   }
   const count = (context.footnoteCounts.get(key) || 0) + 1;
   context.footnoteCounts.set(key, count);
-  const id = `fn-${slugify(key, number)}`;
+  const id = allocateFootnoteId(key, number, context);
   const referenceId = `${id}-ref${count > 1 ? `-${count}` : ""}`;
   return `<sup class="footnote-ref"><a href="#${id}" id="${referenceId}">[${number}]</a></sup>`;
 }
@@ -438,6 +483,7 @@ function renderMedia(label, target, title, kind) {
 }
 
 function renderLinkAt(source, index, context, image = false, scanState) {
+  if (!image && context.inLink) return null;
   const labelStart = image ? index + 2 : index + 1;
   if (image && source[index] !== "!" || source[labelStart - 1] !== "[") return null;
   const labelEnd = findClosingBracket(source, labelStart - 1, scanState);
@@ -470,7 +516,15 @@ function renderLinkAt(source, index, context, image = false, scanState) {
   const external = target.external ? ' target="_blank" rel="noreferrer"' : "";
   const docPath = target.docPath ? ` data-doc-path="${escapeHtml(target.docPath)}"` : "";
   const download = target.download ? " download" : "";
-  return { html: `<a href="${escapeHtml(target.href)}"${external}${docPath}${download}${title}>${renderInlineTokens(label, context)}</a>`, nextIndex: destination.nextIndex };
+  const previousInLink = Boolean(context.inLink);
+  context.inLink = true;
+  let innerHtml;
+  try {
+    innerHtml = renderInlineTokens(label, context);
+  } finally {
+    context.inLink = previousInLink;
+  }
+  return { html: `<a href="${escapeHtml(target.href)}"${external}${docPath}${download}${title}>${innerHtml}</a>`, nextIndex: destination.nextIndex };
 }
 
 function renderDelimiter(source, index, context, scanState) {
@@ -550,7 +604,7 @@ function renderInlineTokens(source, context) {
     let token = null;
     if (source[index] === "`") token = renderCodeSpan(source, index);
     else if (source[index] === "!" && source[index + 1] === "[") token = renderLinkAt(source, index, context, true, scanState);
-    else if (source[index] === "[") {
+    else if (source[index] === "[" && !context.inLink) {
       const footnoteEnd = source[index + 1] === "^" ? findClosingBracket(source, index, scanState) : -1;
       if (footnoteEnd >= 0) {
         const footnote = renderFootnoteReference(source.slice(index + 2, footnoteEnd), context);
@@ -558,10 +612,11 @@ function renderInlineTokens(source, context) {
       }
       if (!token) token = renderLinkAt(source, index, context, false, scanState);
     } else if (source[index] === "<") {
-      token = renderAngleAutolink(source, index);
+      if (!context.inLink) token = renderAngleAutolink(source, index);
       if (!token) token = compat.renderInlineHtml(source, index, {
         resolveLink: (target) => markdownTarget(target, context.currentPath, "document", context.links),
-        resolveImage: (target) => imageTarget(target, context.currentPath, context.links)
+        resolveImage: (target) => imageTarget(target, context.currentPath, context.links),
+        allowLinks: !context.inLink
       });
     } else if (source[index] === ":") {
       token = renderIcon(source, index);
@@ -569,7 +624,7 @@ function renderInlineTokens(source, context) {
     } else if (source[index] === "&") token = compat.renderEntity(source, index);
     else if (source[index] === "$") token = renderMathAt(source, index);
     else if (["*", "_", "~"].includes(source[index])) token = renderDelimiter(source, index, context, scanState);
-    else if ((index === 0 || !isWordCharacter(source[index - 1])) && /[hw]/i.test(source[index])) token = renderAutolink(source, index);
+    else if (!context.inLink && (index === 0 || !isWordCharacter(source[index - 1])) && /[hw]/i.test(source[index])) token = renderAutolink(source, index);
     if (token) {
       append(token.nextIndex, token.html);
       continue;
@@ -771,9 +826,9 @@ function parseBlocks(lines, start, end, context, skipped, depth = 0) {
       nodes.push({ type: "code", language: DEFAULT_CODE_LANGUAGE, code: code.join("\n") });
       continue;
     }
-    const heading = lines[index].match(/^\s{0,3}(#{1,6})[ \t]+(.+?)\s*#*\s*$/);
+    const heading = lines[index].match(/^\s{0,3}(#{1,6})[ \t]+(.+?)\s*$/);
     if (heading) {
-      const parsedHeading = splitHeadingAttributes(heading[2].trim());
+      const parsedHeading = splitHeadingAttributes(stripAtxClosingHashes(heading[2]));
       nodes.push({ type: "heading", level: heading[1].length, text: parsedHeading.text, id: parsedHeading.id });
       index += 1;
       continue;
@@ -831,16 +886,88 @@ function slugify(value, index) {
   return clean || `${DEFAULT_SECTION_PREFIX}-${index}`;
 }
 
-// \u517c\u5bb9 VuePress/Docusaurus \u7684\u6807\u9898\u5c5e\u6027\u8bed\u6cd5\uff1a\u4fdd\u7559\u81ea\u5b9a\u4e49 id\uff0c\u5ffd\u7565\u6837\u5f0f\u7c7b\u3002
-function splitHeadingAttributes(value) {
-  const text = String(value || "");
-  const match = text.match(/\s*\{([^{}]+)\}\s*$/);
-  if (!match) return { text: text.trim(), id: "" };
-  const idToken = match[1].trim().split(/\s+/).find((token) => /^#[\w\u4e00-\u9fff-]+$/.test(token));
-  return {
-    text: text.slice(0, match.index).trim(),
-    id: idToken ? idToken.slice(1) : ""
+function collectHeadingIds(nodes, headingIds = new Set(), counter = { count: 0 }) {
+  for (const node of nodes || []) {
+    if (node.type === "heading") {
+      counter.count += 1;
+      const base = node.id || slugify(node.text, counter.count);
+      let uniqueId = base;
+      let suffix = 2;
+      while (headingIds.has(uniqueId)) {
+        uniqueId = `${base}-${suffix}`;
+        suffix += 1;
+      }
+      headingIds.add(uniqueId);
+    } else if (node.type === "list") {
+      node.items.forEach((item) => collectHeadingIds(item.children, headingIds, counter));
+    } else if (node.children) {
+      collectHeadingIds(node.children, headingIds, counter);
+    }
+  }
+  return headingIds;
+}
+
+function collectFootnoteReferencesFromText(source, context) {
+  const text = String(source || "");
+  const scanState = buildInlineScanState(text);
+  let index = 0;
+  while (index < text.length) {
+    if (text[index] === "\\" && index + 1 < text.length) {
+      index += 2;
+      continue;
+    }
+    if (text[index] === "`") {
+      let length = 0;
+      while (text[index + length] === "`") length += 1;
+      const closeIndex = text.indexOf("`".repeat(length), index + length);
+      if (closeIndex >= 0) {
+        index = closeIndex + length;
+        continue;
+      }
+    }
+    if (text[index] === "[" && text[index + 1] === "^") {
+      const end = findClosingBracket(text, index, scanState);
+      if (end >= 0) {
+        const key = normalizeReferenceLabel(text.slice(index + 2, end));
+        if (context.footnotes.has(key)) {
+          if (!context.footnoteNumbers.has(key)) {
+            const number = context.usedFootnotes.length + 1;
+            context.footnoteNumbers.set(key, number);
+            context.usedFootnotes.push(key);
+            allocateFootnoteId(key, number, context);
+          }
+          index = end + 1;
+          continue;
+        }
+      }
+    }
+    index += 1;
+  }
+}
+
+function collectUsedFootnotes(parsed, currentPath, reservedIds = new Set()) {
+  const context = createContext(currentPath, parsed.references, parsed.footnotes, {}, reservedIds);
+  const scanNodes = (nodes) => {
+    for (const node of nodes || []) {
+      if (node.type === "heading") collectFootnoteReferencesFromText(node.text, context);
+      else if (node.type === "paragraph") collectFootnoteReferencesFromText(node.lines.join("\n"), context);
+      else if (node.type === "table") {
+        node.header.forEach((cell) => collectFootnoteReferencesFromText(cell, context));
+        node.rows.forEach((row) => row.forEach((cell) => collectFootnoteReferencesFromText(cell, context)));
+      } else if (node.type === "list") node.items.forEach((item) => scanNodes(item.children));
+      else if (node.children) scanNodes(node.children);
+    }
   };
+  scanNodes(parsed.nodes);
+  const entries = [];
+  for (let index = 0; index < context.usedFootnotes.length; index += 1) {
+    const key = context.usedFootnotes[index];
+    const lines = context.footnotes.get(key) || [];
+    const nodes = parseBlocks(lines, 0, lines.length, context, new Set());
+    scanNodes(nodes);
+    entries.push({ key, id: allocateFootnoteId(key, index + 1, context), nodes });
+  }
+  return entries;
 }
 
 function renderInline(source, currentPath) {
@@ -926,15 +1053,17 @@ function renderBlocks(nodes, context, options = {}, state = createRenderState(),
 
 function renderFootnotes(context, state, renderOptions) {
   if (!context.usedFootnotes.length) return "";
-  const { headings } = state;
-  const entries = context.usedFootnotes.map((key, index) => {
-    const id = `fn-${slugify(key, index + 1)}`;
-    const content = parseBlocks(context.footnotes.get(key) || [], 0, (context.footnotes.get(key) || []).length, context, new Set());
+  const entries = [];
+  for (let index = 0; index < context.usedFootnotes.length; index += 1) {
+    const key = context.usedFootnotes[index];
+    const id = allocateFootnoteId(key, index + 1, context);
+    const lines = context.footnotes.get(key) || [];
+    const content = parseBlocks(lines, 0, lines.length, context, new Set());
     const body = renderBlocks(content, context, {}, state, renderOptions);
     const backLinks = Array.from({ length: context.footnoteCounts.get(key) || 1 }, (_, count) => `<a href="#${id}-ref${count ? `-${count + 1}` : ""}" class="footnote-backref">返回</a>`).join(" ");
-    return `<li id="${id}">${body} ${backLinks}</li>`;
-  }).join("");
-  return `<section class="footnotes" aria-label="脚注"><hr /><ol>${entries}</ol></section>`;
+    entries.push(`<li id="${id}">${body} ${backLinks}</li>`);
+  }
+  return `<section class="footnotes" aria-label="脚注"><hr /><ol>${entries.join("")}</ol></section>`;
 }
 
 function parseMarkdown(source, currentPath) {
@@ -953,7 +1082,8 @@ function renderMarkdown(source, currentPath, options = {}) {
     resolveImage: (target) => imageTarget(target, currentPath, renderOptions.links)
   });
   const parsed = parseMarkdown(prepared.markdown, currentPath);
-  const context = createContext(currentPath, parsed.references, parsed.footnotes, renderOptions.links);
+  const reservedIds = collectHeadingIds(parsed.nodes);
+  const context = createContext(currentPath, parsed.references, parsed.footnotes, renderOptions.links, reservedIds);
   const state = createRenderState();
   const blocks = parsed.nodes.map((node) => renderBlocks([node], context, {}, state, renderOptions));
   const html = compat.restore(blocks.join("\n") + renderFootnotes(context, state, renderOptions), prepared);
@@ -977,12 +1107,17 @@ module.exports = {
   splitFrontMatter,
   stripMarkdown,
   humanizeName,
+  stripAtxClosingHashes,
+  splitHeadingAttributes,
   firstHeading,
   firstParagraph,
   markdownTarget,
+  imageTarget,
   wrapHighlightedCode,
   renderInline,
   parseMarkdown,
+  collectHeadingIds,
+  collectUsedFootnotes,
   slugify,
   renderMarkdown
 };

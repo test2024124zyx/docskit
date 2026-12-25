@@ -61,9 +61,88 @@ function humanizeName(value) {
   return clean.charAt(0).toUpperCase() + clean.slice(1);
 }
 
+function isEscapedAt(source, index) {
+  let slashCount = 0;
+  for (let cursor = index - 1; cursor >= 0 && source[cursor] === "\\"; cursor -= 1) slashCount += 1;
+  return slashCount % 2 === 1;
+}
+
+// 仅剥离以空白分隔的 ATX 收尾井号，保留 C# 等紧贴正文的井号与转义井号。
+function stripAtxClosingHashes(value) {
+  const trimmed = String(value ?? "").trim();
+  if (/^#+$/.test(trimmed)) return "";
+  return trimmed.replace(/[ \t]+#+$/, "").trim();
+}
+
+// 兼容 VuePress/Docusaurus 标题属性语法：仅识别全部由 #id 或 .class 组成的属性块，保留路径参数等字面花括号。
+function splitHeadingAttributes(value) {
+  const text = String(value ?? "");
+  const match = text.match(/\s*\{([^{}]+)\}\s*$/);
+  if (!match) return { text: text.trim(), id: "" };
+  const braceIndex = text.indexOf("{", match.index);
+  if (braceIndex >= 0 && isEscapedAt(text, braceIndex)) return { text: text.trim(), id: "" };
+  const tokens = match[1].trim().split(/\s+/).filter(Boolean);
+  if (!tokens.length || !tokens.every((token) => /^[#.][\w\u4e00-\u9fff-]+$/.test(token))) {
+    return { text: text.trim(), id: "" };
+  }
+  const idToken = tokens.find((token) => token.startsWith("#"));
+  return {
+    text: text.slice(0, match.index).trim(),
+    id: idToken ? idToken.slice(1) : ""
+  };
+}
+
 function firstHeading(source) {
-  const match = normalizeSource(source).match(/^\s{0,3}#{1,6}\s+(.+?)\s*#*\s*$/m);
-  return match ? stripMarkdown(match[1]) : "";
+  const lines = normalizeSource(source).split("\n");
+  let fence = null;
+  let inMath = false;
+  let inHtmlComment = false;
+  for (let index = 0; index < lines.length; index += 1) {
+    const line = lines[index];
+    if (inHtmlComment) {
+      if (line.includes("-->")) inHtmlComment = false;
+      continue;
+    }
+    if (fence) {
+      if (new RegExp(`^\\s{0,3}${fence.character}{${fence.length},}\\s*$`).test(line)) fence = null;
+      continue;
+    }
+    if (inMath) {
+      if (/^\s{0,3}\$\$\s*$/.test(line)) inMath = false;
+      continue;
+    }
+    if (/^\s{0,3}<!--/.test(line)) {
+      if (!line.includes("-->")) inHtmlComment = true;
+      continue;
+    }
+    const fenceMatch = line.match(/^\s{0,3}(`{3,}|~{3,})/);
+    if (fenceMatch) {
+      fence = { character: fenceMatch[1][0], length: fenceMatch[1].length };
+      continue;
+    }
+    if (/^\s{0,3}\$\$\s*$/.test(line)) {
+      inMath = true;
+      continue;
+    }
+    if (/^(?: {4}|\t)/.test(line)) continue;
+    const atx = line.match(/^\s{0,3}#{1,6}[ \t]+(.+?)\s*$/);
+    if (atx) {
+      const text = splitHeadingAttributes(stripAtxClosingHashes(atx[1])).text;
+      if (text) return stripMarkdown(text);
+      continue;
+    }
+    if (
+      index + 1 < lines.length
+      && line.trim()
+      && !/^\s{0,3}(?:>|[-+*]\s|\d+[.)]\s|:::\s)/.test(line)
+      && !/^\s{0,3}([-*_])(?:\s*\1){2,}\s*$/.test(line)
+      && /^(?:\s{0,3}=+|\s{0,3}-+)\s*$/.test(lines[index + 1])
+    ) {
+      const text = splitHeadingAttributes(line.trim()).text;
+      if (text) return stripMarkdown(text);
+    }
+  }
+  return "";
 }
 
 function firstParagraph(source) {
@@ -76,4 +155,15 @@ function firstParagraph(source) {
   return stripMarkdown(paragraph.join(" ")).slice(0, 130);
 }
 
-module.exports = { escapeHtml, normalizeSource, parseValue, splitFrontMatter, stripMarkdown, humanizeName, firstHeading, firstParagraph };
+module.exports = {
+  escapeHtml,
+  normalizeSource,
+  parseValue,
+  splitFrontMatter,
+  stripMarkdown,
+  humanizeName,
+  stripAtxClosingHashes,
+  splitHeadingAttributes,
+  firstHeading,
+  firstParagraph
+};

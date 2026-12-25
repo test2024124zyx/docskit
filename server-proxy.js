@@ -68,15 +68,58 @@ function normalizeHostname(hostname) {
   return String(hostname || "").replace(/^\[|\]$/g, "");
 }
 
-async function resolveTargetAddress(hostname, allowPrivateNetworks) {
+function proxyAbortedError() {
+  const error = proxyHttpError(499, "代理请求已取消");
+  error.aborted = true;
+  return error;
+}
+
+async function resolveTargetAddress(hostname, allowPrivateNetworks, options = {}) {
+  const lookup = typeof options.lookup === "function" ? options.lookup : dns.lookup;
+  const timeoutMs = options.timeoutMs;
+  const signal = options.signal;
+  if (signal?.aborted) throw proxyAbortedError();
+  if (Number.isFinite(timeoutMs) && timeoutMs <= 0) throw proxyHttpError(504, "目标 API 响应超时");
   const guard = createAddressGuard(allowPrivateNetworks);
   let entries;
   if (net.isIP(hostname)) entries = [{ address: hostname }];
   else {
-    try { entries = await dns.lookup(hostname, { all: true, verbatim: true }); }
-    catch (error) { throw proxyHttpError(502, "无法解析目标 API 主机名", error); }
+    const lookupPromise = Promise.resolve().then(() => lookup(hostname, { all: true, verbatim: true }));
+    // 迟到的解析失败不再触发未处理拒绝。
+    lookupPromise.catch(() => {});
+    let timer = null;
+    let onAbort = null;
+    try {
+      entries = await new Promise((resolve, reject) => {
+        let settled = false;
+        const done = (callback, value) => {
+          if (settled) return;
+          settled = true;
+          callback(value);
+        };
+        if (signal) {
+          onAbort = () => done(reject, proxyAbortedError());
+          if (signal.aborted) {
+            onAbort();
+            return;
+          }
+          signal.addEventListener("abort", onAbort, { once: true });
+        }
+        if (Number.isFinite(timeoutMs)) {
+          timer = setTimeout(() => done(reject, proxyHttpError(504, "目标 API 响应超时")), Math.max(0, timeoutMs));
+        }
+        lookupPromise.then(
+          (resolved) => done(resolve, resolved),
+          (error) => done(reject, proxyHttpError(502, "无法解析目标 API 主机名", error))
+        );
+      });
+    } finally {
+      if (timer) clearTimeout(timer);
+      if (signal && onAbort) signal.removeEventListener("abort", onAbort);
+    }
   }
-  if (!entries.length) throw proxyHttpError(502, "无法解析目标 API 主机名");
+  if (signal?.aborted) throw proxyAbortedError();
+  if (!Array.isArray(entries) || !entries.length) throw proxyHttpError(502, "无法解析目标 API 主机名");
   // 任一解析结果落在受限范围即拒绝，连接阶段只使用已通过检查的地址。
   for (const entry of entries) {
     if (guard(entry.address)) throw proxyHttpError(403, "代理目标地址属于受限制的网络范围");
@@ -162,6 +205,11 @@ function writeProxyError(response, status, message) {
 
 function forwardToTarget(request, response, target, address, settings) {
   return new Promise((resolve, reject) => {
+    if (request.aborted || response.destroyed) {
+      resolve();
+      return;
+    }
+    const timeoutMs = Math.max(1, Number(settings.timeoutMs) || 1);
     const secure = target.url.protocol === "https:";
     const transport = secure ? https : http;
     const port = Number(target.url.port || (secure ? 443 : 80));
@@ -170,12 +218,39 @@ function forwardToTarget(request, response, target, address, settings) {
     let finished = false;
     let timedOut = false;
 
+    const onRequestAborted = () => {
+      upstream?.destroy();
+      finish(null);
+    };
+    const onRequestError = () => {
+      upstream?.destroy();
+      finish(proxyHttpError(400, "读取请求体失败"));
+    };
+    const onResponseClose = () => {
+      if (!response.writableEnded) {
+        upstream?.destroy();
+        finish(null);
+      }
+    };
+    let received = 0;
+    const onRequestData = (chunk) => {
+      received += chunk.length;
+      if (received > settings.maxRequestBytes) {
+        upstream?.destroy();
+        finish(proxyHttpError(413, "请求体超过代理大小限制"));
+      }
+    };
+
     const finish = (error) => {
       if (finished) return;
       finished = true;
       clearTimeout(timer);
+      request.off("aborted", onRequestAborted);
+      request.off("error", onRequestError);
+      request.off("data", onRequestData);
+      response.off("close", onResponseClose);
       if (error) {
-        request.unpipe(upstream);
+        if (upstream) request.unpipe(upstream);
         if (response.headersSent) response.destroy();
         reject(error);
       } else resolve();
@@ -184,7 +259,7 @@ function forwardToTarget(request, response, target, address, settings) {
       timedOut = true;
       upstream?.destroy();
       finish(proxyHttpError(504, "目标 API 响应超时"));
-    }, settings.timeoutMs);
+    }, timeoutMs);
 
     try {
       upstream = transport.request({
@@ -194,7 +269,7 @@ function forwardToTarget(request, response, target, address, settings) {
         path: `${target.url.pathname}${target.url.search}`,
         servername: secure ? normalizeHostname(target.url.hostname) : undefined,
         headers: { Host: target.url.host, "Accept-Encoding": "identity", ...headerObject },
-        timeout: settings.timeoutMs
+        timeout: timeoutMs
       });
     } catch (error) {
       clearTimeout(timer);
@@ -242,30 +317,17 @@ function forwardToTarget(request, response, target, address, settings) {
       upstreamResponse.pipe(response);
     });
 
-    request.on("aborted", () => upstream.destroy());
-    request.on("error", () => {
-      upstream.destroy();
-      finish(proxyHttpError(400, "读取请求体失败"));
-    });
-    response.on("close", () => {
-      if (!response.writableEnded) upstream.destroy();
-    });
-
-    let received = 0;
-    request.on("data", (chunk) => {
-      received += chunk.length;
-      if (received > settings.maxRequestBytes) {
-        upstream.destroy();
-        finish(proxyHttpError(413, "请求体超过代理大小限制"));
-      }
-    });
+    request.on("aborted", onRequestAborted);
+    request.on("error", onRequestError);
+    response.on("close", onResponseClose);
+    request.on("data", onRequestData);
     request.pipe(upstream);
   });
 }
 
 let activeProxies = 0;
 
-async function handleProxyRequest(request, response, { settings, allowedOrigins, siteOrigin }) {
+async function handleProxyRequest(request, response, { settings, allowedOrigins, siteOrigin, lookup, now }) {
   try {
     const target = parseProxyRequest(request);
     assertSameOriginRequest(request, siteOrigin);
@@ -275,13 +337,37 @@ async function handleProxyRequest(request, response, { settings, allowedOrigins,
       throw proxyHttpError(413, "请求体超过代理大小限制");
     }
     if (activeProxies >= settings.maxConcurrent) throw proxyHttpError(503, "代理并发已满，请稍后重试");
-    // 并发名额覆盖 DNS 解析和整个转发周期，避免大量解析请求绕过限制。
+    // 并发名额与端到端超时共同覆盖 DNS 解析和整个转发周期，避免解析挂起绕过超时或并发限制。
+    const getNow = typeof now === "function" ? now : Date.now;
+    const deadline = getNow() + settings.timeoutMs;
+    const abortController = new AbortController();
+    const onAborted = () => abortController.abort();
+    const onRequestClose = () => { if (!request.complete) abortController.abort(); };
+    const onResponseClose = () => { if (!response.writableEnded) abortController.abort(); };
+    if (request.aborted || response.destroyed) abortController.abort();
+    request.once("aborted", onAborted);
+    request.once("close", onRequestClose);
+    response.once("close", onResponseClose);
     activeProxies += 1;
     try {
-      const address = await resolveTargetAddress(normalizeHostname(target.url.hostname), settings.allowPrivateNetworks);
-      await forwardToTarget(request, response, target, address, settings);
-    } finally { activeProxies -= 1; }
+      const resolveBudget = deadline - getNow();
+      const address = await resolveTargetAddress(normalizeHostname(target.url.hostname), settings.allowPrivateNetworks, {
+        lookup,
+        timeoutMs: resolveBudget,
+        signal: abortController.signal
+      });
+      if (abortController.signal.aborted || request.aborted || response.destroyed) return;
+      const forwardBudget = deadline - getNow();
+      if (forwardBudget <= 0) throw proxyHttpError(504, "目标 API 响应超时");
+      await forwardToTarget(request, response, target, address, { ...settings, timeoutMs: forwardBudget });
+    } finally {
+      activeProxies -= 1;
+      request.off("aborted", onAborted);
+      request.off("close", onRequestClose);
+      response.off("close", onResponseClose);
+    }
   } catch (error) {
+    if (error?.aborted || response.destroyed || response.writableEnded) return;
     if (response.headersSent) {
       response.destroy();
       return;
@@ -293,8 +379,10 @@ async function handleProxyRequest(request, response, { settings, allowedOrigins,
 
 module.exports = {
   handleProxyRequest,
+  resolveTargetAddress,
   createAddressGuard,
   assertSameOriginRequest,
+  getActiveProxyCount: () => activeProxies,
   MAX_PROXY_HEADERS,
   MAX_PROXY_HEADER_BYTES
 };

@@ -19,6 +19,12 @@ function markdownLabel(value) {
   return String(value || "").replace(/[\r\n]+/g, " ").replace(/([\\[\]])/g, "\\$1");
 }
 
+function markdownDestination(url) {
+  // Markdown 内联链接目标 [text](dest) 会被未编码的圆括号、尖括号、反斜杠或空白截断；
+  // 仅编码这些分隔字符，避免对 URL 中已有的 %XX 二次编码。
+  return String(url || "").replace(/[\s()<>\\]/g, (character) => `%${character.charCodeAt(0).toString(16).toUpperCase().padStart(2, "0")}`);
+}
+
 function markdownDocumentUrl(config, documentPath) {
   const relative = `api/markdown?path=${encodeURIComponent(documentPath)}`;
   return config.site?.url ? new URL(relative, normalizeSiteUrl(config.site.url)).href : `/${relative}`;
@@ -36,10 +42,10 @@ function renderLlms(documents, config, options = {}) {
       lines.push(`## ${markdownLabel(document.title)}`, "", `来源：${pageUrl}`, "", exportMarkdown(document), "");
     } else {
       const summary = String(document.description || "").replace(/[\r\n]+/g, " ");
-      lines.push(`- [${markdownLabel(document.title)}](${sourceUrl})${summary ? `: ${summary}` : ""}`);
+      lines.push(`- [${markdownLabel(document.title)}](${markdownDestination(sourceUrl)})${summary ? `: ${summary}` : ""}`);
     }
   }
   return `${lines.join("\n").trimEnd()}\n`;
 }
 
-module.exports = { exportMarkdown, renderLlms, markdownDocumentUrl };
+module.exports = { exportMarkdown, renderLlms, markdownDocumentUrl, markdownDestination };

@@ -42,7 +42,12 @@
   .markdown-body td, .markdown-body th, .markdown-body :is(h1, h2, h3, h4, h5, h6) { max-width: none; }
   a[href^="http"]::after { content: " (" attr(href) ")"; color: #555; font-size: 90%; word-break: break-all; }
   .code-block { background: var(--code-bg); border: 1px solid var(--code-border); break-inside: avoid; }
-  .markdown-code__pre { display: block; overflow: visible; }
+  /* 屏幕中的临时折叠状态不应在打印或导出 PDF 时隐藏正文内容，保持原有屏幕类名不变。 */
+  .markdown-code__pre,
+  .code-block.is-collapsed .markdown-code__pre,
+  .code-block.is-collapsed .markdown-math--block,
+  .code-block.markdown-diagram.is-collapsed.is-rendered .markdown-mermaid__source,
+  .code-block.markdown-diagram.is-collapsed:not(.is-rendered) .markdown-mermaid__fallback { display: block; overflow: visible; }
   /* 第三条覆盖 API 请求示例的强制预格式化规则，保证纸张宽度内自动换行。 */
   .markdown-code .markdown-code__content, body.code-wrap .markdown-code__content,
   .markdown-code .markdown-code__content.markdown-code__scroll { white-space: pre-wrap; overflow-wrap: anywhere; }
@@ -54,6 +59,7 @@
   .api-request-url-action, .try-out, .execute, .opblock-control-arrow,
   .view-line-link.copy-to-clipboard, .download-contents,
   .media-lightbox, .code-viewer-actions, .find-bar,
+  .library-panel, .reading-panel, .llm-tools-panel,
   .annotation-toolbar, .annotation-editor, .annotation-panel { display: none; }
   mark.find-highlight, mark.find-highlight.is-current,
   mark.annotation-highlight, mark.annotation-highlight.is-current { background: transparent; color: inherit; }
