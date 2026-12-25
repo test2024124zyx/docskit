@@ -7,7 +7,7 @@ icon: download
 
 # 安装与启动
 
-DocsKit 需要 Node.js 24.x 和 npm。服务使用 Node.js HTTP 模块，Markdown、代码高亮、数学公式、图表和写作 Skill 打包功能使用项目依赖。首次使用时先克隆仓库，再按照锁文件安装依赖：
+DocsKit 的开发与完整测试环境需要 Node.js >= 24.15.0 和 npm（仅安装生产依赖 `--omit=dev` 时可在 Node.js 24.x 运行）。服务使用 Node.js HTTP 模块，Markdown、代码高亮、数学公式、图表和写作 Skill 打包功能使用项目依赖。首次使用时先克隆仓库，再按照锁文件安装依赖：
 
 ```bash
 git clone https://github.com/test2024124zyx/docskit.git

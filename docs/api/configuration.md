@@ -66,7 +66,7 @@ icon: settings
     }
   },
   "topbar": {
-    "version": "v1.3.2",
+    "version": "v1.3.3",
     "search": true,
     "themeToggle": true,
     "llmTools": true,
@@ -111,7 +111,7 @@ icon: settings
 | `site.context` | string | `"文档"` | 品牌文字右侧的上下文标签 |
 | `site.eyebrow` | string | `"DOCUMENTATION"` | 侧边栏顶部的小字标签 |
 | `site.title` | string | `"我的文档"` | 侧边栏标题 |
-| `site.url` | string | `""` | 公网 HTTP(S) 站点根地址，可含部署路径；不允许凭据、查询或锚点。用于逐页 canonical、sitemap 和导出链接 |
+| `site.url` | string | `""` | 公网 HTTP(S) 站点根地址，可含部署子路径（如 `https://docs.example.com/manual/`）；不允许凭据、查询或锚点。用于逐页 canonical、sitemap、导出链接以及动态部署的子路径挂载前缀 |
 | `site.description` | string | `"按目录组织的 Markdown 知识库"` | 站点默认描述，用于 SEO 和首页 |
 | `site.themeColor` | string | `""` | 站点主题色（十六进制，如 `#3370ff`、`#ff6b6b`）。配置后自动派生出 `accent-dark`、`accent-soft`、`accent-pale` 等色阶，应用到导航、按钮、链接、代码块等所有界面元素。留空时沿用默认蓝色 `#3370ff` |
 
@@ -185,7 +185,7 @@ icon: settings
 ```json
 {
   "topbar": {
-    "version": "v1.3.2",
+    "version": "v1.3.3",
     "search": true,
     "themeToggle": true,
     "llmTools": true,

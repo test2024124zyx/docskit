@@ -102,7 +102,7 @@ services:
       - NODE_ENV=production
     restart: unless-stopped
     healthcheck:
-      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:3000/readyz').then(r => process.exit(r.ok ? 0 : 1)).catch(() => process.exit(1))"]
+      test: ["CMD", "node", "-e", "const port = Number(process.env.PORT) || 3000; fetch('http://127.0.0.1:' + port + '/readyz').then(r => process.exit(r.ok ? 0 : 1)).catch(() => process.exit(1))"]
       interval: 30s
       timeout: 5s
       start_period: 5s
@@ -163,17 +163,19 @@ readinessProbe:
 
 ## 自定义镜像
 
-如果需要在镜像中内置自定义文档或修改配置，可以基于官方镜像构建：
+如果需要在镜像中内置自有文档，建议将文档复制到独立目录并通过 `DOCS_DIR` 指定，避免与基础镜像内置的 `/app/docs` 示例文档混用：
 
 ```dockerfile
 FROM zhuhanxin/docskit:latest
 
-# 复制自定义文档
-COPY docs/ /app/docs/
+# 复制自有文档到独立目录，避免基础镜像的内置示例文档残留
+COPY --chown=node:node docs/ /app/site-docs/
 
-# 复制自定义配置
-COPY docs/docs.config.json /app/docs/docs.config.json
+ENV DOCS_DIR=/app/site-docs
 ```
+
+> [!NOTE]
+> `COPY docs/ /app/docs/` 只会合并目录并覆盖同名文件，**不会删除**基础镜像 `/app/docs` 中原有的示例文档（如 `README.md`、`guides/`、`api/`）。如果希望展示独立文档集合，请使用独立目录配合 `DOCS_DIR`（必要时同时设置 `DOCS_CONFIG`）；仅在有意保留并追加/覆盖内置示例文档时才直接复制到 `/app/docs/`。
 
 构建和运行：
 
@@ -212,7 +214,34 @@ server {
 }
 ```
 
-配合 HTTPS 和域名访问时，确保在 `docs.config.json` 的 `site.seo.canonical` 中配置完整的站点地址，以便生成正确的 sitemap 和 robots.txt。
+配合 HTTPS 和域名访问时，必须在 `docs.config.json` 中配置 `site.url`（例如 `"site": { "url": "https://docs.example.com/" }`）：
+
+```json
+{
+  "site": {
+    "url": "https://docs.example.com/"
+  }
+}
+```
+
+DocsKit 不会无条件信任客户端传入的 `Host` 或 `X-Forwarded-Proto` 请求头，而是统一依据 `site.url` 判定可信公网来源与挂载路径：
+
+- **API 在线调试代理（`/api/proxy`）**：浏览器通过 HTTPS 页面发起的请求会携带 `Origin: https://docs.example.com`，必须与 `site.url` 的来源一致才能通过同源校验；同时建议按需调大反向代理的 `client_max_body_size` 与 `proxy_read_timeout`。
+- **SEO 与导出链接**：每页 `canonical`、`og:url`、`og:image`、`sitemap.xml`、`robots.txt` 以及 `llms.txt` / `llms-full.txt` 均使用 `site.url` 生成完整地址。
+- **子路径挂载部署**：当只需将特定子路径（例如 `https://docs.example.com/manual/`）映射到 DocsKit 时，在 `docs.config.json` 中将 `site.url` 设为该完整子路径地址，DocsKit 会自动把首屏资源、客户端 API 请求、站内链接与导出地址统一到 `/manual/` 前缀下，且服务端同时兼容去前缀转发（`proxy_pass http://127.0.0.1:3000/;`）与保留前缀转发，无需接管整个域名根路径：
+
+```nginx
+location /manual/ {
+    proxy_pass http://127.0.0.1:3000/;
+    proxy_set_header Host $host;
+    proxy_set_header X-Real-IP $remote_addr;
+    proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+    proxy_set_header X-Forwarded-Proto $scheme;
+}
+```
+
+> [!NOTE]
+> `site.seo.canonical` 仅作为未配置 `site.url` 时的旧版固定 canonical 回退字段，**不会**用于 `/api/proxy` 同源校验、`sitemap.xml` 或 `robots.txt`。旧站点迁移到 HTTPS 反向代理时，请改用 `site.url`。
 
 ## 常见问题
 

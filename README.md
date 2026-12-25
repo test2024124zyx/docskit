@@ -27,7 +27,7 @@ DocsKit 是一个由 Markdown 文件夹驱动的轻量文档站点。它会递�
 
 ### 环境要求
 
-- Node.js 24.x
+- Node.js >= 24.15.0（开发与完整测试依赖 `jsdom`；生产镜像安装 `--omit=dev`，可在 Node.js 24.x 运行）
 
 ### 启动服务
 
